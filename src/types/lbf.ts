@@ -334,7 +334,7 @@ export const DEFAULT_SYSTEM_CONFIG: SystemConfig = {
   sessionTimeoutMin: 480,
   lanUrl: 'http://192.168.1.50:3000',
   cloudUrl: 'https://cloud.lbfsolutions.co.zw',
-  autoSyncEnabled: false,
+  autoSyncEnabled: true,
   companyTagline: 'Repair your buckets with us · Lineboring and Fabrication solutions',
   supportPhone: '077 900 4626',
   supportEmail: 'lineboringandfabrication@lbfsolutions.co.zw',

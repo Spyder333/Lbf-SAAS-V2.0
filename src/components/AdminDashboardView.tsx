@@ -915,7 +915,7 @@ export const AdminDashboardView: React.FC = () => {
                 onChange={(e) => setCfgDraft({ ...cfgDraft, autoSyncEnabled: e.target.checked })}
                 className="accent-[#B45309]"
               />
-              Enable automatic background sync when online
+              Auto-sync all signed-in users immediately on edit, on reconnect, and every 20s (no admin action needed)
             </label>
 
             {permissions.canEditSystemConfig && (

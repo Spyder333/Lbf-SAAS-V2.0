@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   APP_VERSION,
   AppStatePayload,
@@ -138,7 +138,7 @@ interface LBFContextValue {
   upsertTenant: (tenant: Tenant) => void;
 
   // Sync & admin
-  runSyncNow: () => Promise<SyncResult>;
+  runSyncNow: (options?: { silent?: boolean; includeFailed?: boolean }) => Promise<SyncResult>;
   checkServerHealth: (overrideMode?: ServerMode) => Promise<boolean>;
   clearSyncedQueueItems: () => void;
   retryFailedQueueItems: () => void;
@@ -193,7 +193,7 @@ export const LBFProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       mode: 'local',
       lanUrl: 'http://192.168.1.50:3000',
       cloudUrl: 'https://cloud.lbfsolutions.co.zw',
-      autoSync: false,
+      autoSync: true,
     })
   );
 
@@ -220,6 +220,12 @@ export const LBFProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [lastHealth, setLastHealth] = useState<LBFContextValue['lastHealth']>(null);
   const [toast, setToast] = useState<LBFContextValue['toast']>(null);
   const [pendingInvoiceItems, setPendingInvoiceItems] = useState<InvoiceLineItem[]>([]);
+
+  const syncInFlightRef = useRef(false);
+  const syncQueueRef = useRef<SyncOperation[]>(syncQueue);
+  useEffect(() => {
+    syncQueueRef.current = syncQueue;
+  }, [syncQueue]);
 
   const permissions = useMemo<RolePermissions>(
     () => ROLE_PERMISSIONS[currentUser?.role || 'technician'],
@@ -325,18 +331,25 @@ export const LBFProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
       if (res.ok) {
         const remote = (await res.json()) as AppStatePayload;
+        const nextSystemConfig = { ...DEFAULT_SYSTEM_CONFIG, ...(remote.systemConfig || {}) };
         setState({
           ...remote,
           version: APP_VERSION,
           jobCards: Array.isArray(remote.jobCards) ? remote.jobCards : [],
           quotations: Array.isArray(remote.quotations) ? remote.quotations : [],
-          systemConfig: { ...DEFAULT_SYSTEM_CONFIG, ...(remote.systemConfig || {}) },
+          systemConfig: nextSystemConfig,
           usageMetrics: {
             ...DEFAULT_USAGE_METRICS,
             ...(remote.usageMetrics || {}),
             moduleViews: { ...DEFAULT_USAGE_METRICS.moduleViews, ...(remote.usageMetrics?.moduleViews || {}) },
           },
         });
+        setServerConfigState((prev) => ({
+          ...prev,
+          autoSync: nextSystemConfig.autoSyncEnabled,
+          lanUrl: nextSystemConfig.lanUrl || prev.lanUrl,
+          cloudUrl: nextSystemConfig.cloudUrl || prev.cloudUrl,
+        }));
       }
     } catch {
       // Keep local cached state when network drops
@@ -953,75 +966,188 @@ export const LBFProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [pushAudit]
   );
 
-  const runSyncNow = useCallback(async (): Promise<SyncResult> => {
-    const base = getBaseUrl(serverConfig.mode);
-    if (base === null) {
-      return {
-        ok: false,
-        message: '100% Offline mode is active. Switch to Local /api, Workshop LAN, or Cloud SaaS to sync.',
-      };
-    }
+  const runSyncNow = useCallback(
+    async (options?: { silent?: boolean; includeFailed?: boolean }): Promise<SyncResult> => {
+      const silent = Boolean(options?.silent);
+      const includeFailed = Boolean(options?.includeFailed);
 
-    setIsSyncing(true);
-    try {
-      const pendingOps = syncQueue.filter((op) => op.status === 'pending').slice().reverse();
-      if (pendingOps.length > 0) {
-        const pushRes = await apiFetch('/api/sync/push', {
-          method: 'POST',
-          body: JSON.stringify({
-            operations: pendingOps.map(({ status: _s, error: _e, ...rest }) => rest),
-            sourceMode: serverConfig.mode,
-          }),
-        });
-        if (!pushRes.ok) {
-          throw new Error(pushRes.status === 401 ? 'Session expired — sign in again.' : `Push failed (HTTP ${pushRes.status})`);
-        }
-        const pushData = await pushRes.json();
-        const appliedSet = new Set<string>(pushData.appliedIds || []);
-        const skippedSet = new Set<string>(pushData.skippedIds || []);
-
-        setSyncQueue((prev) =>
-          prev.map((op) =>
-            appliedSet.has(op.id) || skippedSet.has(op.id) ? { ...op, status: 'synced', error: undefined } : op
-          )
-        );
-        if (pushData.state) {
-          setState({ ...pushData.state, lastSyncedAt: pushData.syncedAt || new Date().toISOString() });
-        }
-        await checkServerHealth();
-        showToast(`Synced ${appliedSet.size} operation${appliedSet.size === 1 ? '' : 's'} with server`, 'success');
+      const base = getBaseUrl(serverConfig.mode);
+      if (base === null) {
         return {
-          ok: true,
-          message: `Synced ${appliedSet.size} applied, ${skippedSet.size} skipped.`,
-          applied: appliedSet.size,
-          skipped: skippedSet.size,
+          ok: false,
+          message: '100% Offline mode is active. Switch to Local /api, Workshop LAN, or Cloud SaaS to sync.',
         };
       }
-
-      const pullRes = await apiFetch('/api/bootstrap');
-      if (!pullRes.ok) {
-        throw new Error(pullRes.status === 401 ? 'Session expired — sign in again.' : `Pull failed (HTTP ${pullRes.status})`);
+      if (!authToken) {
+        return { ok: false, message: 'Sign in to sync with the server.' };
       }
-      const remote = (await pullRes.json()) as AppStatePayload;
-      setState({
-        ...remote,
-        version: APP_VERSION,
-        lastSyncedAt: new Date().toISOString(),
-      });
-      await checkServerHealth();
-      showToast('Workspace pulled and up to date', 'success');
-      return { ok: true, message: 'Workspace pulled cleanly.', applied: 0, skipped: 0 };
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Server unreachable — changes kept safely offline.';
-      setSyncQueue((prev) =>
-        prev.map((op) => (op.status === 'pending' ? { ...op, status: 'failed', error: msg } : op))
-      );
-      showToast(msg, 'error');
-      return { ok: false, message: msg };
-    } finally {
-      setIsSyncing(false);
-    }
-  }, [apiFetch, checkServerHealth, getBaseUrl, serverConfig.mode, showToast, syncQueue]);
+      if (syncInFlightRef.current) {
+        return { ok: false, message: 'Sync already in progress.' };
+      }
+
+      syncInFlightRef.current = true;
+      setIsSyncing(true);
+      try {
+        const snapshotQueue = syncQueueRef.current;
+        const opsToPush = snapshotQueue
+          .filter((op) => op.status === 'pending' || (includeFailed && op.status === 'failed'))
+          .slice()
+          .reverse();
+
+        if (opsToPush.length > 0) {
+          const pushIds = new Set(opsToPush.map((op) => op.id));
+          const pushRes = await apiFetch('/api/sync/push', {
+            method: 'POST',
+            body: JSON.stringify({
+              operations: opsToPush.map(({ status: _s, error: _e, ...rest }) => rest),
+              sourceMode: serverConfig.mode,
+            }),
+          });
+          if (!pushRes.ok) {
+            throw new Error(pushRes.status === 401 ? 'Session expired — sign in again.' : `Push failed (HTTP ${pushRes.status})`);
+          }
+          const pushData = await pushRes.json();
+          const appliedSet = new Set<string>(pushData.appliedIds || []);
+          const skippedSet = new Set<string>(pushData.skippedIds || []);
+          const resolvedSet = new Set<string>([...appliedSet, ...skippedSet]);
+
+          const hasNewerPending = syncQueueRef.current.some(
+            (op) => op.status === 'pending' && !pushIds.has(op.id)
+          );
+
+          setSyncQueue((prev) =>
+            prev.map((op) =>
+              resolvedSet.has(op.id) ? { ...op, status: 'synced', error: undefined } : op
+            )
+          );
+          if (pushData.state && !hasNewerPending) {
+            const remote = pushData.state as AppStatePayload;
+            const nextSystemConfig = { ...DEFAULT_SYSTEM_CONFIG, ...(remote.systemConfig || {}) };
+            setState({
+              ...remote,
+              version: APP_VERSION,
+              jobCards: Array.isArray(remote.jobCards) ? remote.jobCards : [],
+              quotations: Array.isArray(remote.quotations) ? remote.quotations : [],
+              systemConfig: nextSystemConfig,
+              usageMetrics: {
+                ...DEFAULT_USAGE_METRICS,
+                ...(remote.usageMetrics || {}),
+                moduleViews: { ...DEFAULT_USAGE_METRICS.moduleViews, ...(remote.usageMetrics?.moduleViews || {}) },
+              },
+              lastSyncedAt: pushData.syncedAt || new Date().toISOString(),
+            });
+            setServerConfigState((prev) =>
+              prev.autoSync === nextSystemConfig.autoSyncEnabled
+                ? prev
+                : { ...prev, autoSync: nextSystemConfig.autoSyncEnabled }
+            );
+          }
+          await checkServerHealth();
+          if (!silent) {
+            showToast(`Synced ${appliedSet.size} operation${appliedSet.size === 1 ? '' : 's'} with server`, 'success');
+          }
+          return {
+            ok: true,
+            message: `Synced ${appliedSet.size} applied, ${skippedSet.size} skipped.`,
+            applied: appliedSet.size,
+            skipped: skippedSet.size,
+          };
+        }
+
+        const pullRes = await apiFetch('/api/bootstrap');
+        if (!pullRes.ok) {
+          throw new Error(pullRes.status === 401 ? 'Session expired — sign in again.' : `Pull failed (HTTP ${pullRes.status})`);
+        }
+        const remote = (await pullRes.json()) as AppStatePayload;
+        const stillHasPending = syncQueueRef.current.some((op) => op.status === 'pending');
+        if (!stillHasPending) {
+          const nextSystemConfig = { ...DEFAULT_SYSTEM_CONFIG, ...(remote.systemConfig || {}) };
+          setState({
+            ...remote,
+            version: APP_VERSION,
+            jobCards: Array.isArray(remote.jobCards) ? remote.jobCards : [],
+            quotations: Array.isArray(remote.quotations) ? remote.quotations : [],
+            systemConfig: nextSystemConfig,
+            usageMetrics: {
+              ...DEFAULT_USAGE_METRICS,
+              ...(remote.usageMetrics || {}),
+              moduleViews: { ...DEFAULT_USAGE_METRICS.moduleViews, ...(remote.usageMetrics?.moduleViews || {}) },
+            },
+            lastSyncedAt: new Date().toISOString(),
+          });
+          setServerConfigState((prev) =>
+            prev.autoSync === nextSystemConfig.autoSyncEnabled
+              ? prev
+              : { ...prev, autoSync: nextSystemConfig.autoSyncEnabled }
+          );
+        }
+        await checkServerHealth();
+        if (!silent) {
+          showToast('Workspace pulled and up to date', 'success');
+        }
+        return { ok: true, message: 'Workspace pulled cleanly.', applied: 0, skipped: 0 };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Server unreachable — changes kept safely offline.';
+        setSyncQueue((prev) =>
+          prev.map((op) => (op.status === 'pending' ? { ...op, status: 'failed', error: msg } : op))
+        );
+        if (!silent) {
+          showToast(msg, 'error');
+        }
+        return { ok: false, message: msg };
+      } finally {
+        syncInFlightRef.current = false;
+        setIsSyncing(false);
+      }
+    },
+    [apiFetch, authToken, checkServerHealth, getBaseUrl, serverConfig.mode, showToast]
+  );
+
+  // Automatic background sync engine (runs for every signed-in role without waiting for an admin)
+  const autoSyncActive = Boolean(
+    currentUser && authToken && isOnline && serverConfig.mode !== 'offline' && serverConfig.autoSync
+  );
+  const pendingQueueCount = useMemo(
+    () => syncQueue.filter((op) => op.status === 'pending').length,
+    [syncQueue]
+  );
+
+  // 1) Debounced auto-push whenever local edits are queued
+  useEffect(() => {
+    if (!autoSyncActive || pendingQueueCount === 0) return;
+    const timer = window.setTimeout(() => {
+      void runSyncNow({ silent: true });
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [autoSyncActive, pendingQueueCount, runSyncNow]);
+
+  // 2) Immediate auto-sync on sign-in, reconnect, or switching back from offline mode
+  useEffect(() => {
+    if (!autoSyncActive) return;
+    void runSyncNow({ silent: true, includeFailed: true });
+  }, [autoSyncActive, currentUser?.id, serverConfig.mode, runSyncNow]);
+
+  // 3) Periodic background pull + failed-op retry every 20s and on tab focus/visibility
+  useEffect(() => {
+    if (!autoSyncActive) return;
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void runSyncNow({ silent: true, includeFailed: true });
+      }
+    }, 20000);
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void runSyncNow({ silent: true, includeFailed: true });
+      }
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+    };
+  }, [autoSyncActive, runSyncNow]);
 
   const clearSyncedQueueItems = useCallback(() => {
     setSyncQueue((prev) => prev.filter((op) => op.status !== 'synced'));

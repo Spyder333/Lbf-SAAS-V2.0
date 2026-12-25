@@ -184,17 +184,28 @@ export const SyncSetupView: React.FC = () => {
               Save URLs
             </button>
           </div>
-          <div className="md:col-span-12 text-xs text-slate-500 flex flex-wrap items-center gap-x-4 gap-y-1">
-            <span>Last sync: {state.lastSyncedAt ? formatDateTime(state.lastSyncedAt) : 'Not yet synced'}</span>
-            <span aria-hidden="true">·</span>
-            <span>
-              Server health:{' '}
-              {serverConfig.mode === 'offline'
-                ? 'Bypassed (Isolated Offline)'
-                : lastHealth?.ok
-                ? `Reachable (v${lastHealth.version})`
-                : 'Unreachable (operating safely offline)'}
-            </span>
+          <div className="md:col-span-12 text-xs text-slate-500 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 pt-1 border-t border-slate-100 dark:border-slate-800/70">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+              <span>Last sync: {state.lastSyncedAt ? formatDateTime(state.lastSyncedAt) : 'Not yet synced'}</span>
+              <span aria-hidden="true">·</span>
+              <span>
+                Server health:{' '}
+                {serverConfig.mode === 'offline'
+                  ? 'Bypassed (Isolated Offline)'
+                  : lastHealth?.ok
+                  ? `Reachable (v${lastHealth.version})`
+                  : 'Unreachable (operating safely offline)'}
+              </span>
+            </div>
+            <label className="inline-flex items-center gap-2 text-slate-700 dark:text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={serverConfig.autoSync}
+                onChange={(e) => setServerConfig({ autoSync: e.target.checked })}
+                className="accent-[#B45309]"
+              />
+              Auto-sync edits immediately &amp; refresh every 20s
+            </label>
           </div>
         </div>
       </section>
