@@ -787,18 +787,25 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ openNewSignal }) => 
                 return (
                   <>
                     <div className="flex items-start justify-between gap-6 border-b border-slate-200 pb-6">
-                      <div>
-                        <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900">
-                          {LBF_CONTACT.company}
-                        </h1>
-                        <p className="text-xs text-slate-600 mt-1">{LBF_CONTACT.tagline}</p>
-                        <p className="text-xs text-slate-500 mt-2">{activeTenant.address}</p>
-                        <p className="text-xs text-slate-500">
-                          Tel: {activeTenant.phone} · Email: {activeTenant.email}
-                        </p>
-                        <p className="text-xs text-slate-500 font-mono mt-1">
-                          TIN: {activeTenant.tinNumber} · VAT: {activeTenant.vatNumber}
-                        </p>
+                      <div className="flex items-start gap-3">
+                        <img
+                          src="/assets/aistudio/images_6deecd71.jpeg"
+                          alt="LBF Solutions logo"
+                          className="h-14 w-14 object-contain bg-white shrink-0"
+                        />
+                        <div>
+                          <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900">
+                            {LBF_CONTACT.company}
+                          </h1>
+                          <p className="text-xs text-slate-600 mt-1">{LBF_CONTACT.tagline}</p>
+                          <p className="text-xs text-slate-500 mt-2">{activeTenant.address}</p>
+                          <p className="text-xs text-slate-500">
+                            Tel: {activeTenant.phone} · Email: {activeTenant.email}
+                          </p>
+                          <p className="text-xs text-slate-500 font-mono mt-1">
+                            TIN: {activeTenant.tinNumber} · VAT: {activeTenant.vatNumber}
+                          </p>
+                        </div>
                       </div>
                       <div className="text-right">
                         <p className="font-display text-xl font-bold text-slate-900">TAX INVOICE</p>
@@ -1110,10 +1117,17 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ openNewSignal }) => 
                 return (
                   <>
                     <div className="flex items-start justify-between border-b border-slate-200 pb-4">
-                      <div>
-                        <h1 className="font-display text-xl font-bold text-slate-900">{LBF_CONTACT.company}</h1>
-                        <p className="text-slate-600">{activeTenant.address}</p>
-                        <p className="text-slate-500">Tel: {activeTenant.phone}</p>
+                      <div className="flex items-start gap-3">
+                        <img
+                          src="/assets/aistudio/images_6deecd71.jpeg"
+                          alt="LBF Solutions logo"
+                          className="h-12 w-12 object-contain bg-white shrink-0"
+                        />
+                        <div>
+                          <h1 className="font-display text-xl font-bold text-slate-900">{LBF_CONTACT.company}</h1>
+                          <p className="text-slate-600">{activeTenant.address}</p>
+                          <p className="text-slate-500">Tel: {activeTenant.phone}</p>
+                        </div>
                       </div>
                       <div className="text-right">
                         <p className="font-display text-base font-bold text-slate-900">PAYMENT RECEIPT</p>

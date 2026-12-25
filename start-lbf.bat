@@ -11,8 +11,13 @@ if %ERRORLEVEL% NEQ 0 (
   exit /b 1
 )
 if not exist node_modules (
-  echo Installing dependencies for first-time setup...
-  call npm install
+  if exist offline-deps\npm-cache (
+    echo Installing dependencies offline from offline-deps\npm-cache ...
+    call npm ci --offline --legacy-peer-deps --no-audit --no-fund --cache offline-deps\npm-cache
+  ) else (
+    echo Installing dependencies for first-time setup...
+    call npm install --legacy-peer-deps
+  )
 )
 if not exist dist\server.js (
   echo Building production bundle...

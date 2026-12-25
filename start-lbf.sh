@@ -9,8 +9,13 @@ if ! command -v node >/dev/null 2>&1; then
   exit 1
 fi
 if [ ! -d "node_modules" ]; then
-  echo "Installing dependencies for first-time setup..."
-  npm install
+  if [ -d "offline-deps/npm-cache" ]; then
+    echo "Installing dependencies offline from offline-deps/npm-cache ..."
+    npm ci --offline --legacy-peer-deps --no-audit --no-fund --cache offline-deps/npm-cache
+  else
+    echo "Installing dependencies for first-time setup..."
+    npm install --legacy-peer-deps
+  fi
 fi
 if [ ! -f "dist/server.js" ]; then
   echo "Building production bundle..."

@@ -14,6 +14,7 @@ import {
   DEFAULT_SYSTEM_CONFIG,
   DEFAULT_USAGE_METRICS,
   JobCard,
+  Quotation,
   ServerUserRecord,
   SystemConfig,
   UsageMetrics,
@@ -36,6 +37,7 @@ if (!STORE_PATH.startsWith(BASE_DATA_DIR + path.sep)) {
 interface PersistedServerStore extends AppStatePayload {
   users: ServerUserRecord[];
   jobCards: JobCard[];
+  quotations: Quotation[];
   systemConfig: SystemConfig;
   usageMetrics: UsageMetrics;
 }
@@ -82,6 +84,7 @@ function loadStore(): PersistedServerStore {
       version: APP_VERSION,
       users: [],
       jobCards: seed.jobCards || [],
+      quotations: seed.quotations || [],
       systemConfig: { ...DEFAULT_SYSTEM_CONFIG },
       usageMetrics: { ...DEFAULT_USAGE_METRICS, moduleViews: { ...DEFAULT_USAGE_METRICS.moduleViews }, dailyActivity: [...DEFAULT_USAGE_METRICS.dailyActivity] },
     };
@@ -101,6 +104,7 @@ function loadStore(): PersistedServerStore {
       version: APP_VERSION,
       users: Array.isArray(parsed.users) ? parsed.users : [],
       jobCards: Array.isArray(parsed.jobCards) ? parsed.jobCards : (seed.jobCards || []),
+      quotations: Array.isArray(parsed.quotations) ? parsed.quotations : (seed.quotations || []),
       systemConfig: { ...DEFAULT_SYSTEM_CONFIG, ...(parsed.systemConfig || {}) },
       usageMetrics: {
         ...DEFAULT_USAGE_METRICS,
@@ -118,6 +122,7 @@ function loadStore(): PersistedServerStore {
       version: APP_VERSION,
       users: [],
       jobCards: seed.jobCards || [],
+      quotations: seed.quotations || [],
       systemConfig: { ...DEFAULT_SYSTEM_CONFIG },
       usageMetrics: { ...DEFAULT_USAGE_METRICS, moduleViews: { ...DEFAULT_USAGE_METRICS.moduleViews }, dailyActivity: [...DEFAULT_USAGE_METRICS.dailyActivity] },
     };
@@ -172,6 +177,7 @@ function normalizeTenantsOnlyHarareAndMobile(store: PersistedServerStore): void 
     store.invoices = store.invoices.map((i) => ({ ...i, tenantId: mapTenantId(i.tenantId) }));
     store.workbooks = store.workbooks.map((w) => ({ ...w, tenantId: mapTenantId(w.tenantId) }));
     store.jobCards = (store.jobCards || []).map((j) => ({ ...j, tenantId: mapTenantId(j.tenantId) }));
+    store.quotations = (store.quotations || []).map((q) => ({ ...q, tenantId: mapTenantId(q.tenantId) }));
     store.auditLogs = store.auditLogs.map((l) => ({ ...l, tenantId: mapTenantId(l.tenantId) }));
     store.users = store.users.map((u) => ({ ...u, tenantId: mapTenantId(u.tenantId) }));
     saveStore(store);
@@ -328,6 +334,7 @@ function publicStateSliceForRole(role: UserRole): AppStatePayload {
             quoteItems: j.quoteItems.map((q) => ({ ...q, unitPriceUsd: 0 })),
           }))
         : db.jobCards || [],
+    quotations: role === 'technician' ? [] : (db.quotations || []),
     invoices: role === 'technician' ? [] : db.invoices,
     workbooks: db.workbooks,
     auditLogs: role === 'admin' ? db.auditLogs : [],
@@ -378,6 +385,7 @@ app.get('/api/health', (_req: Request, res: Response) => {
       clients: db.clients.length,
       machines: db.machines.length,
       jobCards: db.jobCards.length,
+      quotations: (db.quotations || []).length,
       invoices: db.invoices.length,
       workbooks: db.workbooks.length,
       auditLogs: db.auditLogs.length,
@@ -573,7 +581,7 @@ app.get('/api/bootstrap', requireAuth, (req: AuthedRequest, res: Response) => {
 });
 
 const usageSchema = z.object({
-  module: z.enum(['overview', 'jobs', 'invoices', 'fleet', 'workbook', 'calculators', 'admin', 'sync']),
+  module: z.enum(['overview', 'jobs', 'quotations', 'invoices', 'fleet', 'workbook', 'calculators', 'admin', 'sync']),
 });
 
 app.post('/api/usage', requireAuth, (req: AuthedRequest, res: Response) => {
@@ -592,7 +600,7 @@ app.post('/api/usage', requireAuth, (req: AuthedRequest, res: Response) => {
 const syncOpSchema = z.object({
   id: z.string().min(1).max(120),
   tenantId: z.string().min(1).max(120),
-  entity: z.enum(['client', 'machine', 'invoice', 'job', 'workbook', 'tenant']),
+  entity: z.enum(['client', 'machine', 'invoice', 'quotation', 'job', 'workbook', 'tenant']),
   action: z.enum(['upsert', 'delete']),
   entityId: z.string().min(1).max(120),
   payload: z.unknown().optional(),
@@ -621,6 +629,7 @@ app.post('/api/sync/push', requireAuth, (req: AuthedRequest, res: Response) => {
       case 'client': return db.clients;
       case 'machine': return db.machines;
       case 'job': return db.jobCards;
+      case 'quotation': return db.quotations;
       case 'invoice': return db.invoices;
       case 'workbook': return db.workbooks;
       case 'tenant': return db.tenants;
@@ -632,7 +641,7 @@ app.post('/api/sync/push', requireAuth, (req: AuthedRequest, res: Response) => {
     if (session.role === 'admin') return true;
     if (action === 'delete') return false;
     if (session.role === 'manager') return entity !== 'tenant';
-    if (session.role === 'accounts') return ['client', 'invoice', 'job', 'workbook'].includes(entity);
+    if (session.role === 'accounts') return ['client', 'invoice', 'quotation', 'job', 'workbook'].includes(entity);
     if (session.role === 'technician') return entity === 'machine' || entity === 'job';
     return false;
   };
@@ -1005,6 +1014,7 @@ const restoreSchema = z.object({
   clients: z.array(z.any()),
   machines: z.array(z.any()),
   jobCards: z.array(z.any()).optional(),
+  quotations: z.array(z.any()).optional(),
   invoices: z.array(z.any()),
   workbooks: z.array(z.any()),
   auditLogs: z.array(z.any()).optional(),
@@ -1025,6 +1035,7 @@ app.post('/api/restore', requireAuth, requireRoles('admin'), (req: AuthedRequest
     clients: parsed.data.clients,
     machines: parsed.data.machines,
     jobCards: Array.isArray(parsed.data.jobCards) ? parsed.data.jobCards : db.jobCards,
+    quotations: Array.isArray(parsed.data.quotations) ? parsed.data.quotations : db.quotations,
     invoices: parsed.data.invoices,
     workbooks: parsed.data.workbooks,
     auditLogs: Array.isArray(parsed.data.auditLogs) ? parsed.data.auditLogs : [],
@@ -1061,8 +1072,13 @@ app.get('/api/launcher/:platform', (req: Request, res: Response) => {
       '  exit /b 1',
       ')',
       'if not exist node_modules (',
-      '  echo Installing dependencies for first-time setup...',
-      '  call npm install',
+      '  if exist offline-deps\\npm-cache (',
+      '    echo Installing dependencies offline from offline-deps\\npm-cache ...',
+      '    call npm ci --offline --legacy-peer-deps --no-audit --no-fund --cache offline-deps\\npm-cache',
+      '  ) else (',
+      '    echo Installing dependencies for first-time setup...',
+      '    call npm install --legacy-peer-deps',
+      '  )',
       ')',
       'if not exist dist\\server.js (',
       '  echo Building production bundle...',
@@ -1092,8 +1108,13 @@ app.get('/api/launcher/:platform', (req: Request, res: Response) => {
       '  exit 1',
       'fi',
       'if [ ! -d "node_modules" ]; then',
-      '  echo "Installing dependencies for first-time setup..."',
-      '  npm install',
+      '  if [ -d "offline-deps/npm-cache" ]; then',
+      '    echo "Installing dependencies offline from offline-deps/npm-cache ..."',
+      '    npm ci --offline --legacy-peer-deps --no-audit --no-fund --cache offline-deps/npm-cache',
+      '  else',
+      '    echo "Installing dependencies for first-time setup..."',
+      '    npm install --legacy-peer-deps',
+      '  fi',
       'fi',
       'if [ ! -f "dist/server.js" ]; then',
       '  echo "Building production bundle..."',

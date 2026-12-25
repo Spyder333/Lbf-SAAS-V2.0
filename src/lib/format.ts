@@ -1,4 +1,4 @@
-import { CurrencyCode, Invoice, InvoiceLineItem, JobCard } from '../types/lbf';
+import { CurrencyCode, Invoice, InvoiceLineItem, JobCard, Quotation } from '../types/lbf';
 
 export function computeInvoiceTotals(invoice: Invoice) {
   const subtotalUsd = invoice.lineItems.reduce(
@@ -17,6 +17,19 @@ export function computeInvoiceTotals(invoice: Invoice) {
     vatUsd,
     totalUsd,
   };
+}
+
+export function computeQuotationTotals(quote: Pick<Quotation, 'lineItems' | 'discountPercent' | 'vatPercent'>) {
+  const subtotalUsd = quote.lineItems.reduce(
+    (sum, item) => sum + (Number(item.quantity) || 0) * (Number(item.unitPriceUsd) || 0),
+    0
+  );
+  const discountUsd = subtotalUsd * ((Number(quote.discountPercent) || 0) / 100);
+  const taxableUsd = Math.max(0, subtotalUsd - discountUsd);
+  const vatUsd = taxableUsd * ((Number(quote.vatPercent) || 0) / 100);
+  const totalUsd = taxableUsd + vatUsd;
+
+  return { subtotalUsd, discountUsd, taxableUsd, vatUsd, totalUsd };
 }
 
 export function computeInvoicePaymentsSummary(invoice: Invoice) {
@@ -111,6 +124,19 @@ export function nextJobNumber(existing: JobCard[]): string {
     }
   }
   return `JB-${year}-${String(maxNum + 1).padStart(4, '0')}`;
+}
+
+export function nextQuoteNumber(existing: Quotation[]): string {
+  const year = new Date().getFullYear();
+  let maxNum = 200;
+  for (const q of existing) {
+    const match = /(\d+)$/.exec(q.quoteNumber);
+    if (match) {
+      const n = parseInt(match[1], 10);
+      if (n > maxNum) maxNum = n;
+    }
+  }
+  return `QTE-${year}-${String(maxNum + 1).padStart(4, '0')}`;
 }
 
 export function nextReceiptNumber(invoices: Invoice[]): string {

@@ -9,14 +9,21 @@
 2. Double-click:
    - **Windows**: `start-lbf.bat`
    - **macOS / Linux**: `./start-lbf.sh` (run `chmod +x start-lbf.sh` once if needed)
-3. Or run manually in a terminal:
+3. **Offline installation (no internet)**: This project includes an `offline-deps/` folder with a complete local npm cache for Windows x64 and Linux x64. Double-click `offline-deps\install-offline.bat` (Windows) or run `./offline-deps/install-offline.sh` (Linux/macOS), or run manually:
    ```bash
-   npm install
+   npm ci --offline --legacy-peer-deps --no-audit --no-fund --cache ./offline-deps/npm-cache
    npm run build
    npm start
    ```
-4. Open `http://localhost:3000` in Chrome or Edge.
-5. Click **Install Desktop App** in the sidebar (or browser address bar icon) to pin LBF Solutions for full offline use.
+   See `offline-deps/README.md` for details.
+4. Or install online in a terminal:
+   ```bash
+   npm install --legacy-peer-deps
+   npm run build
+   npm start
+   ```
+5. Open `http://localhost:3000` in Chrome or Edge.
+6. Click **Install Desktop App** in the sidebar (or browser address bar icon) to pin LBF Solutions for full offline use.
 
 ## Workshop LAN Multi-PC Use
 

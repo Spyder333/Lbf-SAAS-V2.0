@@ -949,10 +949,17 @@ export const JobsView: React.FC<JobsViewProps> = ({ onOpenInvoices }) => {
                 return (
                   <>
                     <div className="flex items-start justify-between gap-6 border-b border-slate-200 pb-5">
-                      <div>
-                        <h1 className="font-display text-2xl font-bold text-slate-900">{LBF_CONTACT.company}</h1>
-                        <p className="text-xs text-slate-600 mt-1">{branch.name} · {branch.address}</p>
-                        <p className="text-xs text-slate-500">Tel: {branch.phone} · Email: {branch.email}</p>
+                      <div className="flex items-start gap-3">
+                        <img
+                          src="/assets/aistudio/images_6deecd71.jpeg"
+                          alt="LBF Solutions logo"
+                          className="h-12 w-12 object-contain bg-white shrink-0"
+                        />
+                        <div>
+                          <h1 className="font-display text-2xl font-bold text-slate-900">{LBF_CONTACT.company}</h1>
+                          <p className="text-xs text-slate-600 mt-1">{branch.name} · {branch.address}</p>
+                          <p className="text-xs text-slate-500">Tel: {branch.phone} · Email: {branch.email}</p>
+                        </div>
                       </div>
                       <div className="text-right">
                         <p className="font-display text-lg font-bold text-slate-900">

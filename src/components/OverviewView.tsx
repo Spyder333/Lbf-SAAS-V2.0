@@ -4,11 +4,12 @@ import { computeInvoicePaymentsSummary, computeInvoiceTotals, formatDateShort, f
 import { useLBF } from '../lib/store';
 import { LBF_CONTACT, LBF_SERVICES } from '../types/lbf';
 
-const HERO_IMG = '/src/assets/images/lbf_hero_lineboring_1798199599578.jpg';
-const HARDOX_IMG = '/src/assets/images/lbf_bucket_hardox_1798199602573.jpg';
-const RIG_IMG = '/src/assets/images/lbf_workshop_rig_1798199601871.jpg';
+const HERO_IMG = '/assets/aistudio/images__2__295312ff.jpeg';
+const LINEBORING_IMG = '/assets/aistudio/images__4__7be74c48.jpeg';
+const BUCKET_IMG = '/assets/aistudio/images__1__ca7338e3.jpeg';
+const CUTTING_IMG = '/assets/aistudio/images__3__7cd5dd8d.jpeg';
 
-export type NavTab = 'overview' | 'jobs' | 'invoices' | 'fleet' | 'workbook' | 'calculators' | 'admin' | 'sync';
+export type NavTab = 'overview' | 'jobs' | 'quotations' | 'invoices' | 'fleet' | 'workbook' | 'calculators' | 'admin' | 'sync';
 
 interface OverviewViewProps {
   onNavigate: (tab: NavTab) => void;
@@ -134,13 +135,13 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onNavigate, onStartN
         <div className="lg:col-span-6 relative min-h-[240px] lg:min-h-[320px] bg-slate-900">
           <SafePhoto
             src={HERO_IMG}
-            alt="Mobile line boring machine machining an excavator boom pin bore inside the workshop"
-            label="Line Boring Bay"
-            className="w-full h-full object-cover"
+            alt="LBF Solutions technician welding and rebuilding a heavy mining excavator bucket"
+            label="Heavy Bucket Rebuild"
+            className="w-full h-full object-cover object-center"
           />
           <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/20 to-transparent flex items-end p-5">
             <p className="text-xs text-slate-100 leading-relaxed">
-              On-site H7 tolerance boring · Excavators, wheel loaders, jaw crushers, and articulated haul trucks
+              Harare Workshop & Mobile Field Services · Excavators, wheel loaders, jaw crushers, and articulated haul trucks
             </p>
           </div>
         </div>
@@ -361,65 +362,109 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onNavigate, onStartN
         </div>
       </section>
 
-      {/* Media Showcase Strip: Hardox & Mobile Rig */}
-      <section className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <article className="bg-white dark:bg-[#121820] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden flex flex-col">
-          <div className="aspect-[4/3] bg-slate-900 overflow-hidden">
-            <SafePhoto
-              src={HARDOX_IMG}
-              alt="Excavator rock bucket undergoing Hardox cutting edge plate replacement"
-              label="Hardox Bucket Rebuild"
-              className="w-full h-full object-cover"
-            />
-          </div>
-          <div className="p-5 flex-1 flex flex-col justify-between">
-            <div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">Workshop Fabrication · Hardox 450 / 500</p>
-              <h3 className="mt-1 font-display text-lg font-semibold text-slate-900 dark:text-slate-100">
-                Bucket Rebuilds & Cutting Edges
-              </h3>
-              <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-300">
-                Estimate plate mass, pre-heat weld input, and chromium-carbide hardfacing area, then push line items straight to a client invoice.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => onNavigate('calculators')}
-              className="mt-4 text-sm font-medium text-[#B45309] hover:text-[#92400E] inline-flex items-center gap-1.5 self-start cursor-pointer"
-            >
-              Launch Hardox & Wear Calculators <ArrowRight className="w-4 h-4" />
-            </button>
-          </div>
-        </article>
+      {/* Completed Work Gallery: Real LBF Workshop & Field Photos */}
+      <section className="space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+            Our Workshop & Field Work
+          </h2>
+          <button
+            type="button"
+            onClick={() => onNavigate('jobs')}
+            className="text-xs font-medium text-[#B45309] hover:text-[#92400E] inline-flex items-center gap-1 cursor-pointer"
+          >
+            View Job Cards <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
 
-        <article className="bg-white dark:bg-[#121820] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden flex flex-col">
-          <div className="aspect-[4/3] bg-slate-900 overflow-hidden">
-            <SafePhoto
-              src={RIG_IMG}
-              alt="LBF Solutions mobile line boring field service truck at a quarry"
-              label="Mobile Dispatch Unit"
-              className="w-full h-full object-cover"
-            />
-          </div>
-          <div className="p-5 flex-1 flex flex-col justify-between">
-            <div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">Field Dispatch · Harare & National Sites</p>
-              <h3 className="mt-1 font-display text-lg font-semibold text-slate-900 dark:text-slate-100">
-                Mobile Line Boring Fleet
-              </h3>
-              <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-300">
-                Keep serial numbers, worn bore measurements, and dispatch logs ready offline at remote mining pits with zero signal required.
-              </p>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          <article className="bg-white dark:bg-[#121820] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden flex flex-col">
+            <div className="aspect-[4/3] bg-slate-900 overflow-hidden">
+              <SafePhoto
+                src={LINEBORING_IMG}
+                alt="Portable line boring bar setup machining an orange loader pin housing"
+                label="Portable Line Boring"
+                className="w-full h-full object-cover object-center"
+              />
             </div>
-            <button
-              type="button"
-              onClick={() => onNavigate('fleet')}
-              className="mt-4 text-sm font-medium text-[#B45309] hover:text-[#92400E] inline-flex items-center gap-1.5 self-start cursor-pointer"
-            >
-              <Truck className="w-4 h-4" /> Manage Fleet & Pin Bores
-            </button>
-          </div>
-        </article>
+            <div className="p-5 flex-1 flex flex-col justify-between">
+              <div>
+                <p className="text-xs text-slate-500 dark:text-slate-400">Mobile & Bay Machining</p>
+                <h3 className="mt-1 font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+                  Precision Line Boring
+                </h3>
+                <p className="mt-1 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                  Portable boring bar rig with digital feed control restoring worn boom, stick, and linkage pin housings back to H7 tolerance.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('fleet')}
+                className="mt-3 text-xs font-medium text-[#B45309] hover:text-[#92400E] inline-flex items-center gap-1.5 self-start cursor-pointer"
+              >
+                <Truck className="w-3.5 h-3.5" /> Fleet & Pin Bores
+              </button>
+            </div>
+          </article>
+
+          <article className="bg-white dark:bg-[#121820] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden flex flex-col">
+            <div className="aspect-[4/3] bg-slate-900 overflow-hidden">
+              <SafePhoto
+                src={BUCKET_IMG}
+                alt="Completed yellow excavator rock bucket with new teeth and side shrouds in Harare workshop"
+                label="Bucket Rebuild"
+                className="w-full h-full object-cover object-center"
+              />
+            </div>
+            <div className="p-5 flex-1 flex flex-col justify-between">
+              <div>
+                <p className="text-xs text-slate-500 dark:text-slate-400">Harare Workshop · Complete Overhaul</p>
+                <h3 className="mt-1 font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+                  Bucket Rebuilds & Hardfacing
+                </h3>
+                <p className="mt-1 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                  Full rock bucket restoration with Hardox cutting edges, new ground-engaging teeth, adapters, side cutters, and protective finish.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('calculators')}
+                className="mt-3 text-xs font-medium text-[#B45309] hover:text-[#92400E] inline-flex items-center gap-1.5 self-start cursor-pointer"
+              >
+                Wear & Hardox Calculators <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </article>
+
+          <article className="bg-white dark:bg-[#121820] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden flex flex-col">
+            <div className="aspect-[4/3] bg-slate-900 overflow-hidden">
+              <SafePhoto
+                src={CUTTING_IMG}
+                alt="Track-guided oxy-fuel torch precision cutting heavy wear steel plate"
+                label="Precision Steel Cutting"
+                className="w-full h-full object-cover object-center"
+              />
+            </div>
+            <div className="p-5 flex-1 flex flex-col justify-between">
+              <div>
+                <p className="text-xs text-slate-500 dark:text-slate-400">Fabrication & Plate Prep</p>
+                <h3 className="mt-1 font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+                  Track Cutting & Fabrication
+                </h3>
+                <p className="mt-1 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                  Automated track torch cutting for heavy wear plates, ear lugs, bevel edges, and custom bucket fabrication components.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('calculators')}
+                className="mt-3 text-xs font-medium text-[#B45309] hover:text-[#92400E] inline-flex items-center gap-1.5 self-start cursor-pointer"
+              >
+                Fabrication Calculators <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </article>
+        </div>
       </section>
 
       {/* Harare Headquarters Dispatch Contact Footer */}

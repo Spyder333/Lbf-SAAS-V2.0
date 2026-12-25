@@ -215,6 +215,37 @@ export interface Invoice {
   updatedAt: string;
 }
 
+export type QuotationStatus =
+  | 'Draft'
+  | 'Sent'
+  | 'Approved'
+  | 'Declined'
+  | 'Expired'
+  | 'Converted';
+
+export interface Quotation {
+  id: string;
+  tenantId: string;
+  quoteNumber: string;
+  clientId: string;
+  machineId?: string;
+  jobCardId?: string;
+  issueDate: string;
+  validUntil: string;
+  currency: CurrencyCode;
+  zigRate: number;
+  vatPercent: number;
+  discountPercent: number;
+  status: QuotationStatus;
+  reference: string;
+  lineItems: InvoiceLineItem[];
+  notes: string;
+  approvedBy?: string;
+  approvedAt?: string;
+  convertedInvoiceId?: string;
+  updatedAt: string;
+}
+
 export interface WorkbookSheet {
   id: string;
   name: string;
@@ -247,7 +278,7 @@ export interface AuditLogEntry {
   actor: string;
   actorRole?: UserRole;
   action: AuditAction;
-  entity: 'client' | 'machine' | 'invoice' | 'job' | 'workbook' | 'tenant' | 'system' | 'sync' | 'user' | 'auth';
+  entity: 'client' | 'machine' | 'invoice' | 'quotation' | 'job' | 'workbook' | 'tenant' | 'system' | 'sync' | 'user' | 'auth';
   entityId: string;
   summary: string;
   sourceMode: ServerMode;
@@ -265,7 +296,7 @@ export interface AppReleaseNote {
 export interface SyncOperation {
   id: string;
   tenantId: string;
-  entity: 'client' | 'machine' | 'invoice' | 'job' | 'workbook' | 'tenant';
+  entity: 'client' | 'machine' | 'invoice' | 'quotation' | 'job' | 'workbook' | 'tenant';
   action: 'upsert' | 'delete';
   entityId: string;
   payload?: unknown;
@@ -281,6 +312,7 @@ export interface AppStatePayload {
   clients: Client[];
   machines: Machine[];
   jobCards?: JobCard[];
+  quotations?: Quotation[];
   invoices: Invoice[];
   workbooks: Workbook[];
   auditLogs: AuditLogEntry[];
@@ -315,6 +347,7 @@ export const DEFAULT_USAGE_METRICS: UsageMetrics = {
   moduleViews: {
     overview: 14,
     jobs: 12,
+    quotations: 10,
     invoices: 21,
     fleet: 16,
     workbook: 9,

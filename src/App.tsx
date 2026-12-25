@@ -3,6 +3,7 @@ import {
   Activity,
   Calculator,
   ClipboardList,
+  FileCheck2,
   FileSpreadsheet,
   FileText,
   LayoutDashboard,
@@ -23,6 +24,7 @@ import { JobsView } from './components/JobsView';
 import { LoginGate } from './components/LoginGate';
 import { NavTab, OverviewView } from './components/OverviewView';
 import { PWAInstallButton } from './components/PWAInstallButton';
+import { QuotationsView } from './components/QuotationsView';
 import { SyncSetupView } from './components/SyncSetupView';
 import { WorkbookView } from './components/WorkbookView';
 import { canAccessTab, getRoleLabel } from './lib/rbac';
@@ -31,6 +33,7 @@ import { LBFProvider, useLBF } from './lib/store';
 const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: React.FC<{ className?: string }> }> = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
   { id: 'jobs', label: 'Job Cards', icon: ClipboardList },
+  { id: 'quotations', label: 'Quotations', icon: FileCheck2 },
   { id: 'invoices', label: 'Tax Invoices', icon: FileText },
   { id: 'fleet', label: 'Fleet & Clients', icon: Truck },
   { id: 'workbook', label: 'Excel Workbook', icon: FileSpreadsheet },
@@ -114,13 +117,20 @@ const WorkspaceShell: React.FC = () => {
           sidebarOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
-        <div className="h-16 px-5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+        <div className="h-16 px-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
           <button
             type="button"
             onClick={() => navigate('overview')}
-            className="font-display text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0 cursor-pointer"
+            className="flex items-center gap-2.5 min-w-0 cursor-pointer"
           >
-            LBF Solutions
+            <img
+              src="/assets/aistudio/images_6deecd71.jpeg"
+              alt="LBF Line Boring & Fabrication Solutions logo"
+              className="h-9 w-9 rounded-md object-contain bg-white p-0.5 border border-slate-200 dark:border-slate-700 shrink-0"
+            />
+            <span className="font-display text-base font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap truncate">
+              LBF Solutions
+            </span>
           </button>
           <button
             type="button"
@@ -264,6 +274,9 @@ const WorkspaceShell: React.FC = () => {
           )}
           {tab === 'jobs' && canAccessTab(currentUser.role, 'jobs') && (
             <JobsView onOpenInvoices={() => navigate('invoices')} />
+          )}
+          {tab === 'quotations' && canAccessTab(currentUser.role, 'quotations') && (
+            <QuotationsView onOpenInvoices={() => navigate('invoices')} />
           )}
           {tab === 'invoices' && canAccessTab(currentUser.role, 'invoices') && (
             <InvoicesView openNewSignal={newInvoiceSignal} />

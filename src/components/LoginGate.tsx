@@ -3,7 +3,8 @@ import { Lock, ShieldCheck, Wrench } from 'lucide-react';
 import { useLBF } from '../lib/store';
 import { LBF_CONTACT } from '../types/lbf';
 
-const HERO_IMG = '/src/assets/images/lbf_hero_lineboring_1798199599578.jpg';
+const HERO_IMG = '/assets/aistudio/images__2__295312ff.jpeg';
+const LOGO_IMG = '/assets/aistudio/images_6deecd71.jpeg';
 
 export const LoginGate: React.FC = () => {
   const { authReady, needsSetup, serverReachable, setupInitialAdmin, login, resetPasswordWithCode, refreshAuthStatus } = useLBF();
@@ -97,13 +98,20 @@ export const LoginGate: React.FC = () => {
         )}
         <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/55 to-slate-950/40" />
 
-        <div className="relative z-10">
-          <p className="font-display text-xl font-bold tracking-tight text-white">
-            {LBF_CONTACT.company}
-          </p>
-          <p className="mt-1 text-xs text-slate-300">
-            Carlton Road, Harare, Zimbabwe, 17032
-          </p>
+        <div className="relative z-10 flex items-center gap-3">
+          <img
+            src={LOGO_IMG}
+            alt="LBF Line Boring & Fabrication Solutions logo"
+            className="h-12 w-12 rounded-lg object-contain bg-white p-1 shrink-0"
+          />
+          <div>
+            <p className="font-display text-xl font-bold tracking-tight text-white">
+              {LBF_CONTACT.company}
+            </p>
+            <p className="text-xs text-slate-300">
+              Carlton Road, Harare, Zimbabwe, 17032
+            </p>
+          </div>
         </div>
 
         <div className="relative z-10 max-w-md space-y-3 mt-12">
@@ -123,9 +131,16 @@ export const LoginGate: React.FC = () => {
       <div className="lg:col-span-6 flex items-center justify-center p-6 md:p-12">
         <div className="w-full max-w-md bg-white dark:bg-[#121820] border border-slate-200 dark:border-slate-800 rounded-xl p-8 space-y-6">
           <div>
-            <div className="inline-flex items-center gap-2 text-xs font-medium text-[#B45309] dark:text-amber-400">
-              {needsSetup ? <ShieldCheck className="w-4 h-4" /> : <Lock className="w-4 h-4" />}
-              {needsSetup ? 'First-Run Administrator Setup' : 'Role-Protected Portal Access'}
+            <div className="flex items-center justify-between gap-3">
+              <div className="inline-flex items-center gap-2 text-xs font-medium text-[#B45309] dark:text-amber-400">
+                {needsSetup ? <ShieldCheck className="w-4 h-4" /> : <Lock className="w-4 h-4" />}
+                {needsSetup ? 'First-Run Administrator Setup' : 'Role-Protected Portal Access'}
+              </div>
+              <img
+                src={LOGO_IMG}
+                alt="LBF Solutions"
+                className="h-9 w-9 rounded-md object-contain bg-white p-0.5 border border-slate-200 dark:border-slate-700 shrink-0"
+              />
             </div>
             <h2 className="mt-2 font-display text-2xl font-bold text-slate-900 dark:text-slate-100">
               {needsSetup ? 'Claim Admin Account' : resetMode ? 'Reset Password' : 'Sign in to LBF Solutions'}

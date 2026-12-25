@@ -1,6 +1,6 @@
 import { UserRole } from '../types/lbf';
 
-export type NavTabId = 'overview' | 'jobs' | 'invoices' | 'fleet' | 'workbook' | 'calculators' | 'admin' | 'sync';
+export type NavTabId = 'overview' | 'jobs' | 'quotations' | 'invoices' | 'fleet' | 'workbook' | 'calculators' | 'admin' | 'sync';
 
 export interface RolePermissions {
   label: string;
@@ -25,7 +25,7 @@ export const ROLE_PERMISSIONS: Record<UserRole, RolePermissions> = {
   admin: {
     label: 'Administrator',
     summary: 'Full access to job cards, quotes, invoices, receipts, fleet specs, user roles, reset codes, system config, and backups.',
-    allowedTabs: ['overview', 'jobs', 'invoices', 'fleet', 'workbook', 'calculators', 'admin', 'sync'],
+    allowedTabs: ['overview', 'jobs', 'quotations', 'invoices', 'fleet', 'workbook', 'calculators', 'admin', 'sync'],
     canViewFinancials: true,
     canEditInvoices: true,
     canRecordPayments: true,
@@ -43,7 +43,7 @@ export const ROLE_PERMISSIONS: Record<UserRole, RolePermissions> = {
   manager: {
     label: 'Workshop Manager',
     summary: 'Job cards, dispatch, quote approvals, invoicing, receipts, fleet, workbook, calculators, and sync.',
-    allowedTabs: ['overview', 'jobs', 'invoices', 'fleet', 'workbook', 'calculators', 'sync'],
+    allowedTabs: ['overview', 'jobs', 'quotations', 'invoices', 'fleet', 'workbook', 'calculators', 'sync'],
     canViewFinancials: true,
     canEditInvoices: true,
     canRecordPayments: true,
@@ -61,7 +61,7 @@ export const ROLE_PERMISSIONS: Record<UserRole, RolePermissions> = {
   accounts: {
     label: 'Accounts & Billing',
     summary: 'Quote-to-invoice conversion, tax invoicing, partial payments, printable receipts, client balances, and workbooks.',
-    allowedTabs: ['overview', 'jobs', 'invoices', 'fleet', 'workbook', 'calculators'],
+    allowedTabs: ['overview', 'jobs', 'quotations', 'invoices', 'fleet', 'workbook', 'calculators'],
     canViewFinancials: true,
     canEditInvoices: true,
     canRecordPayments: true,

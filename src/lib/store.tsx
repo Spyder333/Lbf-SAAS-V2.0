@@ -15,6 +15,7 @@ import {
   JobCard,
   Machine,
   PaymentMethod,
+  Quotation,
   ServerConfig,
   ServerMode,
   SyncOperation,
@@ -22,7 +23,7 @@ import {
   Tenant,
   Workbook,
 } from '../types/lbf';
-import { computeInvoicePaymentsSummary, createId, nextInvoiceNumber, nextReceiptNumber } from './format';
+import { computeInvoicePaymentsSummary, createId, nextInvoiceNumber, nextQuoteNumber, nextReceiptNumber } from './format';
 import { NavTabId, ROLE_PERMISSIONS, RolePermissions } from './rbac';
 import { createSeedData } from './seedData';
 
@@ -123,6 +124,9 @@ interface LBFContextValue {
   upsertJobCard: (job: JobCard) => void;
   deleteJobCard: (id: string) => void;
   convertJobToInvoice: (job: JobCard) => Invoice;
+  upsertQuotation: (quote: Quotation) => void;
+  deleteQuotation: (id: string) => void;
+  convertQuotationToInvoice: (quote: Quotation) => Invoice;
   upsertInvoice: (invoice: Invoice) => void;
   deleteInvoice: (id: string) => void;
   recordInvoicePayment: (
@@ -161,6 +165,7 @@ export const LBFProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         clients: hadLegacy ? saved.clients.map((c) => ({ ...c, tenantId: mapId(c.tenantId) })) : saved.clients,
         machines: hadLegacy ? saved.machines.map((m) => ({ ...m, tenantId: mapId(m.tenantId) })) : saved.machines,
         jobCards: Array.isArray(saved.jobCards) ? saved.jobCards.map((j) => (hadLegacy ? { ...j, tenantId: mapId(j.tenantId) } : j)) : (seedData.jobCards || []),
+        quotations: Array.isArray(saved.quotations) ? saved.quotations.map((q) => (hadLegacy ? { ...q, tenantId: mapId(q.tenantId) } : q)) : (seedData.quotations || []),
         invoices: hadLegacy ? saved.invoices.map((i) => ({ ...i, tenantId: mapId(i.tenantId) })) : saved.invoices,
         workbooks: hadLegacy ? saved.workbooks.map((w) => ({ ...w, tenantId: mapId(w.tenantId) })) : saved.workbooks,
         auditLogs: hadLegacy ? saved.auditLogs.map((l) => ({ ...l, tenantId: mapId(l.tenantId) })) : saved.auditLogs,
@@ -324,6 +329,7 @@ export const LBFProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           ...remote,
           version: APP_VERSION,
           jobCards: Array.isArray(remote.jobCards) ? remote.jobCards : [],
+          quotations: Array.isArray(remote.quotations) ? remote.quotations : [],
           systemConfig: { ...DEFAULT_SYSTEM_CONFIG, ...(remote.systemConfig || {}) },
           usageMetrics: {
             ...DEFAULT_USAGE_METRICS,
@@ -700,6 +706,104 @@ export const LBFProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [activeTenant.zigRate, enqueue, pushAudit, showToast, state.invoices, state.systemConfig?.defaultVatPercent]
   );
 
+  const upsertQuotation = useCallback(
+    (quote: Quotation) => {
+      const updated: Quotation = { ...quote, updatedAt: new Date().toISOString() };
+      setState((prev) => {
+        const current = prev.quotations || [];
+        const exists = current.some((q) => q.id === updated.id);
+        const quotations = exists ? current.map((q) => (q.id === updated.id ? updated : q)) : [updated, ...current];
+        const audit = pushAudit(
+          exists ? 'update' : 'create',
+          'quotation',
+          updated.id,
+          `${exists ? 'Updated' : 'Created'} quotation ${updated.quoteNumber || nextQuoteNumber(current)} (${updated.status})`,
+          updated.tenantId
+        );
+        return { ...prev, quotations, auditLogs: [audit, ...prev.auditLogs].slice(0, 600) };
+      });
+      enqueue('quotation', 'upsert', updated.id, updated.tenantId, updated);
+    },
+    [enqueue, pushAudit]
+  );
+
+  const deleteQuotation = useCallback(
+    (id: string) => {
+      setState((prev) => {
+        const current = prev.quotations || [];
+        const target = current.find((q) => q.id === id);
+        if (!target) return prev;
+        const audit = pushAudit('delete', 'quotation', id, `Deleted quotation ${target.quoteNumber}`, target.tenantId);
+        enqueue('quotation', 'delete', id, target.tenantId);
+        return { ...prev, quotations: current.filter((q) => q.id !== id), auditLogs: [audit, ...prev.auditLogs].slice(0, 600) };
+      });
+    },
+    [enqueue, pushAudit]
+  );
+
+  const convertQuotationToInvoice = useCallback(
+    (quote: Quotation): Invoice => {
+      const today = new Date().toISOString().slice(0, 10);
+      const due = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+      const invoice: Invoice = {
+        id: createId('inv'),
+        tenantId: quote.tenantId,
+        invoiceNumber: nextInvoiceNumber(state.invoices),
+        clientId: quote.clientId,
+        machineId: quote.machineId,
+        jobCardId: quote.jobCardId,
+        issueDate: today,
+        dueDate: due,
+        currency: quote.currency,
+        zigRate: quote.zigRate || activeTenant.zigRate || 26.8,
+        vatPercent: quote.vatPercent ?? state.systemConfig?.defaultVatPercent ?? 15,
+        discountPercent: quote.discountPercent || 0,
+        status: 'Draft',
+        poNumber: quote.reference || '',
+        payments: [],
+        notes: `Converted from Quotation ${quote.quoteNumber}. ${quote.notes || ''}`.trim(),
+        lineItems: quote.lineItems.map((li) => ({ ...li, id: createId('li') })),
+        updatedAt: new Date().toISOString(),
+      };
+      const updatedQuote: Quotation = {
+        ...quote,
+        status: 'Converted',
+        convertedInvoiceId: invoice.id,
+        updatedAt: new Date().toISOString(),
+      };
+      const linkedJob = quote.jobCardId
+        ? (state.jobCards || []).find((j) => j.id === quote.jobCardId)
+        : undefined;
+      const updatedJob: JobCard | undefined = linkedJob
+        ? { ...linkedJob, status: 'Invoiced', linkedInvoiceId: invoice.id, updatedAt: new Date().toISOString() }
+        : undefined;
+
+      setState((prev) => {
+        const invoices = [invoice, ...prev.invoices];
+        const quotations = (prev.quotations || []).map((q) => (q.id === quote.id ? updatedQuote : q));
+        const jobCards = updatedJob
+          ? (prev.jobCards || []).map((j) => (j.id === updatedJob.id ? updatedJob : j))
+          : prev.jobCards;
+        const auditInv = pushAudit(
+          'create',
+          'invoice',
+          invoice.id,
+          `Created ${invoice.currency} tax invoice ${invoice.invoiceNumber} from quotation ${quote.quoteNumber}`,
+          invoice.tenantId
+        );
+        return { ...prev, invoices, quotations, jobCards, auditLogs: [auditInv, ...prev.auditLogs].slice(0, 600) };
+      });
+      enqueue('invoice', 'upsert', invoice.id, invoice.tenantId, invoice);
+      enqueue('quotation', 'upsert', updatedQuote.id, updatedQuote.tenantId, updatedQuote);
+      if (updatedJob) {
+        enqueue('job', 'upsert', updatedJob.id, updatedJob.tenantId, updatedJob);
+      }
+      showToast(`Converted ${quote.quoteNumber} into ${invoice.currency} invoice ${invoice.invoiceNumber}`, 'success');
+      return invoice;
+    },
+    [activeTenant.zigRate, enqueue, pushAudit, showToast, state.invoices, state.jobCards, state.systemConfig?.defaultVatPercent]
+  );
+
   const upsertInvoice = useCallback(
     (invoice: Invoice) => {
       const updated: Invoice = { ...invoice, updatedAt: new Date().toISOString() };
@@ -1010,6 +1114,9 @@ export const LBFProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     upsertJobCard,
     deleteJobCard,
     convertJobToInvoice,
+    upsertQuotation,
+    deleteQuotation,
+    convertQuotationToInvoice,
     upsertInvoice,
     deleteInvoice,
     recordInvoicePayment,
