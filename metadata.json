@@ -1,0 +1,6 @@
+{
+  "name": "LBF Solutions",
+  "description": "Heavy mobile line boring, bucket repair & fabrication SaaS portal with offline-first sync, automated tax invoicing, fleet database, Excel formula workbook, 7 engineering calculators, and admin change tracker.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
