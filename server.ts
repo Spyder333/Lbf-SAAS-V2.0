@@ -13,6 +13,7 @@ import {
   AuthUser,
   DEFAULT_SYSTEM_CONFIG,
   DEFAULT_USAGE_METRICS,
+  JobCard,
   ServerUserRecord,
   SystemConfig,
   UsageMetrics,
@@ -34,6 +35,7 @@ if (!STORE_PATH.startsWith(BASE_DATA_DIR + path.sep)) {
 
 interface PersistedServerStore extends AppStatePayload {
   users: ServerUserRecord[];
+  jobCards: JobCard[];
   systemConfig: SystemConfig;
   usageMetrics: UsageMetrics;
 }
@@ -59,9 +61,10 @@ function verifyPassword(password: string, storedHash: string): boolean {
   }
 }
 
-function sanitizeUser(u: ServerUserRecord): AuthUser {
-  const { passwordHash: _ph, ...safe } = u;
-  return safe;
+function sanitizeUser(u: ServerUserRecord): AuthUser & { resetCodeActive?: boolean; resetCodeExpiresAt?: string | null } {
+  const { passwordHash: _ph, resetCodeHash, ...safe } = u;
+  const active = Boolean(resetCodeHash && u.resetCodeExpiresAt && Date.parse(u.resetCodeExpiresAt) > Date.now());
+  return { ...safe, resetCodeActive: active, resetCodeExpiresAt: active ? u.resetCodeExpiresAt : null };
 }
 
 function ensureDataDir(): void {
@@ -78,6 +81,7 @@ function loadStore(): PersistedServerStore {
       ...seed,
       version: APP_VERSION,
       users: [],
+      jobCards: seed.jobCards || [],
       systemConfig: { ...DEFAULT_SYSTEM_CONFIG },
       usageMetrics: { ...DEFAULT_USAGE_METRICS, moduleViews: { ...DEFAULT_USAGE_METRICS.moduleViews }, dailyActivity: [...DEFAULT_USAGE_METRICS.dailyActivity] },
     };
@@ -90,11 +94,13 @@ function loadStore(): PersistedServerStore {
     if (!parsed || !Array.isArray(parsed.tenants) || !Array.isArray(parsed.clients)) {
       throw new Error('Corrupt store shape');
     }
+    const seed = createSeedData();
     return {
-      ...createSeedData(),
+      ...seed,
       ...parsed,
       version: APP_VERSION,
       users: Array.isArray(parsed.users) ? parsed.users : [],
+      jobCards: Array.isArray(parsed.jobCards) ? parsed.jobCards : (seed.jobCards || []),
       systemConfig: { ...DEFAULT_SYSTEM_CONFIG, ...(parsed.systemConfig || {}) },
       usageMetrics: {
         ...DEFAULT_USAGE_METRICS,
@@ -111,6 +117,7 @@ function loadStore(): PersistedServerStore {
       ...seed,
       version: APP_VERSION,
       users: [],
+      jobCards: seed.jobCards || [],
       systemConfig: { ...DEFAULT_SYSTEM_CONFIG },
       usageMetrics: { ...DEFAULT_USAGE_METRICS, moduleViews: { ...DEFAULT_USAGE_METRICS.moduleViews }, dailyActivity: [...DEFAULT_USAGE_METRICS.dailyActivity] },
     };
@@ -164,6 +171,7 @@ function normalizeTenantsOnlyHarareAndMobile(store: PersistedServerStore): void 
     store.machines = store.machines.map((m) => ({ ...m, tenantId: mapTenantId(m.tenantId) }));
     store.invoices = store.invoices.map((i) => ({ ...i, tenantId: mapTenantId(i.tenantId) }));
     store.workbooks = store.workbooks.map((w) => ({ ...w, tenantId: mapTenantId(w.tenantId) }));
+    store.jobCards = (store.jobCards || []).map((j) => ({ ...j, tenantId: mapTenantId(j.tenantId) }));
     store.auditLogs = store.auditLogs.map((l) => ({ ...l, tenantId: mapTenantId(l.tenantId) }));
     store.users = store.users.map((u) => ({ ...u, tenantId: mapTenantId(u.tenantId) }));
     saveStore(store);
@@ -313,6 +321,13 @@ function publicStateSliceForRole(role: UserRole): AppStatePayload {
         ? db.clients.map((c) => ({ ...c, outstandingBalanceUsd: 0 }))
         : db.clients,
     machines: db.machines,
+    jobCards:
+      role === 'technician'
+        ? (db.jobCards || []).map((j) => ({
+            ...j,
+            quoteItems: j.quoteItems.map((q) => ({ ...q, unitPriceUsd: 0 })),
+          }))
+        : db.jobCards || [],
     invoices: role === 'technician' ? [] : db.invoices,
     workbooks: db.workbooks,
     auditLogs: role === 'admin' ? db.auditLogs : [],
@@ -362,6 +377,7 @@ app.get('/api/health', (_req: Request, res: Response) => {
       tenants: db.tenants.length,
       clients: db.clients.length,
       machines: db.machines.length,
+      jobCards: db.jobCards.length,
       invoices: db.invoices.length,
       workbooks: db.workbooks.length,
       auditLogs: db.auditLogs.length,
@@ -497,6 +513,56 @@ app.get('/api/auth/me', requireAuth, (req: AuthedRequest, res: Response) => {
   res.json({ user: sanitizeUser(user), expiresAt: req.session!.expiresAt });
 });
 
+const resetWithCodeSchema = z.object({
+  email: z.string().trim().email().max(160),
+  code: z.string().trim().min(6).max(16),
+  newPassword: z.string().min(8).max(128),
+});
+
+app.post('/api/auth/reset-with-code', (req: Request, res: Response) => {
+  const parsed = resetWithCodeSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Enter your email, 8-character reset code, and new password (min 8 chars).' });
+    return;
+  }
+  const emailLower = parsed.data.email.toLowerCase();
+  const user = db.users.find((u) => u.email.toLowerCase() === emailLower && u.active);
+  if (
+    !user ||
+    !user.resetCodeHash ||
+    !user.resetCodeExpiresAt ||
+    Date.parse(user.resetCodeExpiresAt) <= Date.now()
+  ) {
+    res.status(400).json({ error: 'Invalid or expired reset code.' });
+    return;
+  }
+  const normalizedCode = parsed.data.code.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (!verifyPassword(normalizedCode, user.resetCodeHash)) {
+    res.status(400).json({ error: 'Invalid or expired reset code.' });
+    return;
+  }
+
+  user.passwordHash = hashPassword(parsed.data.newPassword);
+  user.resetCodeHash = null;
+  user.resetCodeExpiresAt = null;
+  // Invalidate any previous sessions for this user
+  for (const [tok, s] of sessions.entries()) {
+    if (s.userId === user.id) sessions.delete(tok);
+  }
+  appendAudit({
+    tenantId: user.tenantId,
+    actor: user.name,
+    actorRole: user.role,
+    action: 'auth',
+    entity: 'user',
+    entityId: user.id,
+    summary: `Reset password using one-time administrator reset code`,
+    sourceMode: 'local',
+  });
+  saveStore(db);
+  res.json({ ok: true, message: 'Password updated. You can now sign in.' });
+});
+
 // ---------------- Protected Workspace Data Endpoints ----------------
 
 app.get('/api/bootstrap', requireAuth, (req: AuthedRequest, res: Response) => {
@@ -507,7 +573,7 @@ app.get('/api/bootstrap', requireAuth, (req: AuthedRequest, res: Response) => {
 });
 
 const usageSchema = z.object({
-  module: z.enum(['overview', 'invoices', 'fleet', 'workbook', 'calculators', 'admin', 'sync']),
+  module: z.enum(['overview', 'jobs', 'invoices', 'fleet', 'workbook', 'calculators', 'admin', 'sync']),
 });
 
 app.post('/api/usage', requireAuth, (req: AuthedRequest, res: Response) => {
@@ -526,7 +592,7 @@ app.post('/api/usage', requireAuth, (req: AuthedRequest, res: Response) => {
 const syncOpSchema = z.object({
   id: z.string().min(1).max(120),
   tenantId: z.string().min(1).max(120),
-  entity: z.enum(['client', 'machine', 'invoice', 'workbook', 'tenant']),
+  entity: z.enum(['client', 'machine', 'invoice', 'job', 'workbook', 'tenant']),
   action: z.enum(['upsert', 'delete']),
   entityId: z.string().min(1).max(120),
   payload: z.unknown().optional(),
@@ -554,6 +620,7 @@ app.post('/api/sync/push', requireAuth, (req: AuthedRequest, res: Response) => {
     switch (entity) {
       case 'client': return db.clients;
       case 'machine': return db.machines;
+      case 'job': return db.jobCards;
       case 'invoice': return db.invoices;
       case 'workbook': return db.workbooks;
       case 'tenant': return db.tenants;
@@ -565,8 +632,8 @@ app.post('/api/sync/push', requireAuth, (req: AuthedRequest, res: Response) => {
     if (session.role === 'admin') return true;
     if (action === 'delete') return false;
     if (session.role === 'manager') return entity !== 'tenant';
-    if (session.role === 'accounts') return ['client', 'invoice', 'workbook'].includes(entity);
-    if (session.role === 'technician') return entity === 'machine';
+    if (session.role === 'accounts') return ['client', 'invoice', 'job', 'workbook'].includes(entity);
+    if (session.role === 'technician') return entity === 'machine' || entity === 'job';
     return false;
   };
 
@@ -848,6 +915,33 @@ app.delete('/api/admin/users/:id', requireAuth, requireRoles('admin'), (req: Aut
   res.json({ ok: true });
 });
 
+app.post('/api/admin/users/:id/reset-code', requireAuth, requireRoles('admin'), (req: AuthedRequest, res: Response) => {
+  const target = db.users.find((u) => u.id === req.params.id);
+  if (!target) {
+    res.status(404).json({ error: 'User not found.' });
+    return;
+  }
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = crypto.randomBytes(8);
+  const code = Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
+  const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+
+  target.resetCodeHash = hashPassword(code);
+  target.resetCodeExpiresAt = expiresAt;
+  appendAudit({
+    tenantId: target.tenantId,
+    actor: req.session!.name,
+    actorRole: req.session!.role,
+    action: 'auth',
+    entity: 'user',
+    entityId: target.id,
+    summary: `Generated one-time 24h password reset code for ${target.name} (${target.email})`,
+    sourceMode: 'local',
+  });
+  saveStore(db);
+  res.json({ ok: true, code, expiresAt, user: sanitizeUser(target) });
+});
+
 const systemConfigSchema = z.object({
   defaultVatPercent: z.number().min(0).max(50),
   defaultZigRate: z.number().positive().max(10000),
@@ -910,6 +1004,7 @@ const restoreSchema = z.object({
   tenants: z.array(z.any()).min(1),
   clients: z.array(z.any()),
   machines: z.array(z.any()),
+  jobCards: z.array(z.any()).optional(),
   invoices: z.array(z.any()),
   workbooks: z.array(z.any()),
   auditLogs: z.array(z.any()).optional(),
@@ -929,6 +1024,7 @@ app.post('/api/restore', requireAuth, requireRoles('admin'), (req: AuthedRequest
     tenants: parsed.data.tenants,
     clients: parsed.data.clients,
     machines: parsed.data.machines,
+    jobCards: Array.isArray(parsed.data.jobCards) ? parsed.data.jobCards : db.jobCards,
     invoices: parsed.data.invoices,
     workbooks: parsed.data.workbooks,
     auditLogs: Array.isArray(parsed.data.auditLogs) ? parsed.data.auditLogs : [],

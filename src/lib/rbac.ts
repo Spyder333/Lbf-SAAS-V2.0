@@ -1,6 +1,6 @@
 import { UserRole } from '../types/lbf';
 
-export type NavTabId = 'overview' | 'invoices' | 'fleet' | 'workbook' | 'calculators' | 'admin' | 'sync';
+export type NavTabId = 'overview' | 'jobs' | 'invoices' | 'fleet' | 'workbook' | 'calculators' | 'admin' | 'sync';
 
 export interface RolePermissions {
   label: string;
@@ -8,6 +8,9 @@ export interface RolePermissions {
   allowedTabs: NavTabId[];
   canViewFinancials: boolean;
   canEditInvoices: boolean;
+  canRecordPayments: boolean;
+  canManageJobs: boolean;
+  canApproveQuotes: boolean;
   canManageClients: boolean;
   canManageMachines: boolean;
   canEditWorkbook: boolean;
@@ -21,10 +24,13 @@ export interface RolePermissions {
 export const ROLE_PERMISSIONS: Record<UserRole, RolePermissions> = {
   admin: {
     label: 'Administrator',
-    summary: 'Full access to financial ledgers, fleet specs, user roles, system configuration, sync, and backups.',
-    allowedTabs: ['overview', 'invoices', 'fleet', 'workbook', 'calculators', 'admin', 'sync'],
+    summary: 'Full access to job cards, quotes, invoices, receipts, fleet specs, user roles, reset codes, system config, and backups.',
+    allowedTabs: ['overview', 'jobs', 'invoices', 'fleet', 'workbook', 'calculators', 'admin', 'sync'],
     canViewFinancials: true,
     canEditInvoices: true,
+    canRecordPayments: true,
+    canManageJobs: true,
+    canApproveQuotes: true,
     canManageClients: true,
     canManageMachines: true,
     canEditWorkbook: true,
@@ -36,10 +42,13 @@ export const ROLE_PERMISSIONS: Record<UserRole, RolePermissions> = {
   },
   manager: {
     label: 'Workshop Manager',
-    summary: 'Operations, invoicing, fleet, workbook, calculators, and server sync.',
-    allowedTabs: ['overview', 'invoices', 'fleet', 'workbook', 'calculators', 'sync'],
+    summary: 'Job cards, dispatch, quote approvals, invoicing, receipts, fleet, workbook, calculators, and sync.',
+    allowedTabs: ['overview', 'jobs', 'invoices', 'fleet', 'workbook', 'calculators', 'sync'],
     canViewFinancials: true,
     canEditInvoices: true,
+    canRecordPayments: true,
+    canManageJobs: true,
+    canApproveQuotes: true,
     canManageClients: true,
     canManageMachines: true,
     canEditWorkbook: true,
@@ -51,10 +60,13 @@ export const ROLE_PERMISSIONS: Record<UserRole, RolePermissions> = {
   },
   accounts: {
     label: 'Accounts & Billing',
-    summary: 'Tax invoicing, client billing balances, workbook exports, and quote pricing. No admin or server controls.',
-    allowedTabs: ['overview', 'invoices', 'fleet', 'workbook', 'calculators'],
+    summary: 'Quote-to-invoice conversion, tax invoicing, partial payments, printable receipts, client balances, and workbooks.',
+    allowedTabs: ['overview', 'jobs', 'invoices', 'fleet', 'workbook', 'calculators'],
     canViewFinancials: true,
     canEditInvoices: true,
+    canRecordPayments: true,
+    canManageJobs: false,
+    canApproveQuotes: true,
     canManageClients: true,
     canManageMachines: false,
     canEditWorkbook: true,
@@ -66,10 +78,13 @@ export const ROLE_PERMISSIONS: Record<UserRole, RolePermissions> = {
   },
   technician: {
     label: 'Field Technician',
-    summary: 'Machinery pin bore specs, engineering calculators, and bore log sheets. Financial figures and billing are hidden.',
-    allowedTabs: ['overview', 'fleet', 'workbook', 'calculators'],
+    summary: 'Assigned job cards, dispatch status updates, pin bore logs, and engineering calculators. Billing figures are hidden.',
+    allowedTabs: ['overview', 'jobs', 'fleet', 'workbook', 'calculators'],
     canViewFinancials: false,
     canEditInvoices: false,
+    canRecordPayments: false,
+    canManageJobs: true,
+    canApproveQuotes: false,
     canManageClients: false,
     canManageMachines: true,
     canEditWorkbook: false,

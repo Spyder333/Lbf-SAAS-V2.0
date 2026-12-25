@@ -13,10 +13,64 @@ export interface AuthUser {
   active: boolean;
   createdAt: string;
   lastLoginAt: string | null;
+  resetCodeActive?: boolean;
+  resetCodeExpiresAt?: string | null;
 }
 
 export interface ServerUserRecord extends AuthUser {
   passwordHash: string; // scrypt: salt:derivedKeyHex (never sent to client)
+  resetCodeHash?: string | null; // salted scrypt hash of one-time reset code
+  resetCodeExpiresAt?: string | null;
+}
+
+export type JobCardStatus =
+  | 'Intake'
+  | 'Quoted'
+  | 'Approved'
+  | 'In Progress'
+  | 'Completed'
+  | 'Invoiced';
+
+export interface JobCard {
+  id: string;
+  tenantId: string;
+  jobNumber: string;
+  clientId: string;
+  machineId?: string;
+  status: JobCardStatus;
+  priority: 'Standard' | 'Urgent' | 'Shutdown';
+  assignedUnit: string; // e.g. Bay 1, Bay 2 Hardox, Mobile Rig 1
+  assignedTechnician: string;
+  scheduledDate: string;
+  currency: CurrencyCode; // Quote currency strictly USD or ZiG
+  zigRate: number;
+  scopeSummary: string;
+  boreNotes: string;
+  quoteItems: InvoiceLineItem[];
+  approvalReference?: string;
+  approvedBy?: string;
+  approvedAt?: string;
+  linkedInvoiceId?: string;
+  updatedAt: string;
+}
+
+export type PaymentMethod =
+  | 'Cash'
+  | 'CBZ Nostro'
+  | 'RTGS'
+  | 'EcoCash'
+  | 'InnBucks'
+  | 'Bank Transfer';
+
+export interface InvoicePayment {
+  id: string;
+  receiptNumber: string;
+  date: string;
+  amount: number; // Strictly in the parent invoice's currency (USD or ZiG)
+  method: PaymentMethod;
+  reference: string;
+  recordedBy: string;
+  notes?: string;
 }
 
 export interface SystemConfig {
@@ -137,7 +191,7 @@ export interface InvoiceLineItem {
   engineeringNote?: string;
 }
 
-export type InvoiceStatus = 'Draft' | 'Issued' | 'Paid' | 'Overdue' | 'Void';
+export type InvoiceStatus = 'Draft' | 'Issued' | 'Partial' | 'Paid' | 'Overdue' | 'Void';
 
 export interface Invoice {
   id: string;
@@ -145,6 +199,7 @@ export interface Invoice {
   invoiceNumber: string;
   clientId: string;
   machineId?: string;
+  jobCardId?: string;
   issueDate: string;
   dueDate: string;
   currency: CurrencyCode;
@@ -153,6 +208,7 @@ export interface Invoice {
   discountPercent: number;
   status: InvoiceStatus;
   lineItems: InvoiceLineItem[];
+  payments?: InvoicePayment[];
   notes: string;
   poNumber: string;
   paymentReference?: string;
@@ -191,7 +247,7 @@ export interface AuditLogEntry {
   actor: string;
   actorRole?: UserRole;
   action: AuditAction;
-  entity: 'client' | 'machine' | 'invoice' | 'workbook' | 'tenant' | 'system' | 'sync' | 'user' | 'auth';
+  entity: 'client' | 'machine' | 'invoice' | 'job' | 'workbook' | 'tenant' | 'system' | 'sync' | 'user' | 'auth';
   entityId: string;
   summary: string;
   sourceMode: ServerMode;
@@ -209,7 +265,7 @@ export interface AppReleaseNote {
 export interface SyncOperation {
   id: string;
   tenantId: string;
-  entity: 'client' | 'machine' | 'invoice' | 'workbook' | 'tenant';
+  entity: 'client' | 'machine' | 'invoice' | 'job' | 'workbook' | 'tenant';
   action: 'upsert' | 'delete';
   entityId: string;
   payload?: unknown;
@@ -224,6 +280,7 @@ export interface AppStatePayload {
   tenants: Tenant[];
   clients: Client[];
   machines: Machine[];
+  jobCards?: JobCard[];
   invoices: Invoice[];
   workbooks: Workbook[];
   auditLogs: AuditLogEntry[];
@@ -257,6 +314,7 @@ export const DEFAULT_USAGE_METRICS: UsageMetrics = {
   totalLogins: 0,
   moduleViews: {
     overview: 14,
+    jobs: 12,
     invoices: 21,
     fleet: 16,
     workbook: 9,

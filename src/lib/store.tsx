@@ -10,7 +10,11 @@ import {
   DEFAULT_USAGE_METRICS,
   Invoice,
   InvoiceLineItem,
+  InvoicePayment,
+  InvoiceStatus,
+  JobCard,
   Machine,
+  PaymentMethod,
   ServerConfig,
   ServerMode,
   SyncOperation,
@@ -18,7 +22,7 @@ import {
   Tenant,
   Workbook,
 } from '../types/lbf';
-import { createId } from './format';
+import { computeInvoicePaymentsSummary, createId, nextInvoiceNumber, nextReceiptNumber } from './format';
 import { NavTabId, ROLE_PERMISSIONS, RolePermissions } from './rbac';
 import { createSeedData } from './seedData';
 
@@ -82,6 +86,7 @@ interface LBFContextValue {
   permissions: RolePermissions;
   setupInitialAdmin: (name: string, email: string, password: string) => Promise<AuthActionResult>;
   login: (email: string, password: string) => Promise<AuthActionResult>;
+  resetPasswordWithCode: (email: string, code: string, newPassword: string) => Promise<AuthActionResult>;
   logout: () => Promise<void>;
   refreshAuthStatus: () => Promise<void>;
   apiFetch: (path: string, init?: RequestInit, overrideMode?: ServerMode) => Promise<Response>;
@@ -115,8 +120,16 @@ interface LBFContextValue {
   deleteClient: (id: string) => void;
   upsertMachine: (machine: Machine) => void;
   deleteMachine: (id: string) => void;
+  upsertJobCard: (job: JobCard) => void;
+  deleteJobCard: (id: string) => void;
+  convertJobToInvoice: (job: JobCard) => Invoice;
   upsertInvoice: (invoice: Invoice) => void;
   deleteInvoice: (id: string) => void;
+  recordInvoicePayment: (
+    invoiceId: string,
+    input: { date: string; amount: number; method: PaymentMethod; reference: string; notes?: string }
+  ) => InvoicePayment | null;
+  deleteInvoicePayment: (invoiceId: string, paymentId: string) => void;
   upsertWorkbook: (workbook: Workbook) => void;
   upsertTenant: (tenant: Tenant) => void;
 
@@ -138,7 +151,8 @@ export const LBFProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [state, setState] = useState<AppStatePayload>(() => {
     const saved = safeReadJson<AppStatePayload | null>(STORAGE_KEYS.state, null);
     if (saved && Array.isArray(saved.tenants) && saved.tenants.length > 0) {
-      const seedTenants = createSeedData().tenants;
+      const seedData = createSeedData();
+      const seedTenants = seedData.tenants;
       const hadLegacy = saved.tenants.some((t) => t.id === 'tenant-bulawayo' || t.id === 'tenant-dyke' || t.name === 'Harare HQ Workshop');
       const mapId = (id: string) => (id === 'tenant-harare' ? 'tenant-harare' : 'tenant-mobile');
       return {
@@ -146,6 +160,7 @@ export const LBFProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         tenants: hadLegacy ? seedTenants : saved.tenants,
         clients: hadLegacy ? saved.clients.map((c) => ({ ...c, tenantId: mapId(c.tenantId) })) : saved.clients,
         machines: hadLegacy ? saved.machines.map((m) => ({ ...m, tenantId: mapId(m.tenantId) })) : saved.machines,
+        jobCards: Array.isArray(saved.jobCards) ? saved.jobCards.map((j) => (hadLegacy ? { ...j, tenantId: mapId(j.tenantId) } : j)) : (seedData.jobCards || []),
         invoices: hadLegacy ? saved.invoices.map((i) => ({ ...i, tenantId: mapId(i.tenantId) })) : saved.invoices,
         workbooks: hadLegacy ? saved.workbooks.map((w) => ({ ...w, tenantId: mapId(w.tenantId) })) : saved.workbooks,
         auditLogs: hadLegacy ? saved.auditLogs.map((l) => ({ ...l, tenantId: mapId(l.tenantId) })) : saved.auditLogs,
@@ -308,6 +323,7 @@ export const LBFProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setState({
           ...remote,
           version: APP_VERSION,
+          jobCards: Array.isArray(remote.jobCards) ? remote.jobCards : [],
           systemConfig: { ...DEFAULT_SYSTEM_CONFIG, ...(remote.systemConfig || {}) },
           usageMetrics: {
             ...DEFAULT_USAGE_METRICS,
@@ -359,6 +375,25 @@ export const LBFProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     },
     [hydrateAfterAuth, showToast]
+  );
+
+  const resetPasswordWithCode = useCallback(
+    async (email: string, code: string, newPassword: string): Promise<AuthActionResult> => {
+      try {
+        const res = await fetch('/api/auth/reset-with-code', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, code, newPassword }),
+        });
+        const data = await res.json();
+        if (!res.ok) return { ok: false, error: data.error || 'Could not reset password.' };
+        showToast('Password updated. Sign in with your new password.', 'success');
+        return { ok: true };
+      } catch {
+        return { ok: false, error: 'Server unreachable. Ensure the local LBF server is running.' };
+      }
+    },
+    [showToast]
   );
 
   const logout = useCallback(async () => {
@@ -580,6 +615,91 @@ export const LBFProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [enqueue, pushAudit]
   );
 
+  const upsertJobCard = useCallback(
+    (job: JobCard) => {
+      const updated: JobCard = { ...job, updatedAt: new Date().toISOString() };
+      setState((prev) => {
+        const current = prev.jobCards || [];
+        const exists = current.some((j) => j.id === updated.id);
+        const jobCards = exists ? current.map((j) => (j.id === updated.id ? updated : j)) : [updated, ...current];
+        const audit = pushAudit(
+          exists ? 'update' : 'create',
+          'job',
+          updated.id,
+          `${exists ? 'Updated' : 'Created'} job card ${updated.jobNumber} (${updated.status})`,
+          updated.tenantId
+        );
+        return { ...prev, jobCards, auditLogs: [audit, ...prev.auditLogs].slice(0, 600) };
+      });
+      enqueue('job', 'upsert', updated.id, updated.tenantId, updated);
+    },
+    [enqueue, pushAudit]
+  );
+
+  const deleteJobCard = useCallback(
+    (id: string) => {
+      setState((prev) => {
+        const current = prev.jobCards || [];
+        const target = current.find((j) => j.id === id);
+        if (!target) return prev;
+        const audit = pushAudit('delete', 'job', id, `Deleted job card ${target.jobNumber}`, target.tenantId);
+        enqueue('job', 'delete', id, target.tenantId);
+        return { ...prev, jobCards: current.filter((j) => j.id !== id), auditLogs: [audit, ...prev.auditLogs].slice(0, 600) };
+      });
+    },
+    [enqueue, pushAudit]
+  );
+
+  const convertJobToInvoice = useCallback(
+    (job: JobCard): Invoice => {
+      const today = new Date().toISOString().slice(0, 10);
+      const due = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+      const invoice: Invoice = {
+        id: createId('inv'),
+        tenantId: job.tenantId,
+        invoiceNumber: nextInvoiceNumber(state.invoices),
+        clientId: job.clientId,
+        machineId: job.machineId,
+        jobCardId: job.id,
+        issueDate: today,
+        dueDate: due,
+        currency: job.currency,
+        zigRate: job.zigRate || activeTenant.zigRate || 26.8,
+        vatPercent: state.systemConfig?.defaultVatPercent ?? 15,
+        discountPercent: 0,
+        status: 'Draft',
+        poNumber: job.approvalReference || '',
+        payments: [],
+        notes: `Converted from Job Card ${job.jobNumber}. ${job.scopeSummary}`,
+        lineItems: job.quoteItems.map((li) => ({ ...li, id: createId('li') })),
+        updatedAt: new Date().toISOString(),
+      };
+      const updatedJob: JobCard = {
+        ...job,
+        status: 'Invoiced',
+        linkedInvoiceId: invoice.id,
+        updatedAt: new Date().toISOString(),
+      };
+      setState((prev) => {
+        const invoices = [invoice, ...prev.invoices];
+        const jobCards = (prev.jobCards || []).map((j) => (j.id === job.id ? updatedJob : j));
+        const auditInv = pushAudit(
+          'create',
+          'invoice',
+          invoice.id,
+          `Created ${invoice.currency} tax invoice ${invoice.invoiceNumber} from job ${job.jobNumber}`,
+          invoice.tenantId
+        );
+        return { ...prev, invoices, jobCards, auditLogs: [auditInv, ...prev.auditLogs].slice(0, 600) };
+      });
+      enqueue('invoice', 'upsert', invoice.id, invoice.tenantId, invoice);
+      enqueue('job', 'upsert', updatedJob.id, updatedJob.tenantId, updatedJob);
+      showToast(`Created ${invoice.currency} invoice ${invoice.invoiceNumber} from ${job.jobNumber}`, 'success');
+      return invoice;
+    },
+    [activeTenant.zigRate, enqueue, pushAudit, showToast, state.invoices, state.systemConfig?.defaultVatPercent]
+  );
+
   const upsertInvoice = useCallback(
     (invoice: Invoice) => {
       const updated: Invoice = { ...invoice, updatedAt: new Date().toISOString() };
@@ -605,6 +725,82 @@ export const LBFProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
     },
     [enqueue, pushAudit]
+  );
+
+  const recordInvoicePayment = useCallback(
+    (
+      invoiceId: string,
+      input: { date: string; amount: number; method: PaymentMethod; reference: string; notes?: string }
+    ): InvoicePayment | null => {
+      const target = state.invoices.find((inv) => inv.id === invoiceId);
+      if (!target) return null;
+      const payment: InvoicePayment = {
+        id: createId('pay'),
+        receiptNumber: nextReceiptNumber(state.invoices),
+        date: input.date,
+        amount: Number(input.amount.toFixed(2)),
+        method: input.method,
+        reference: input.reference.trim(),
+        recordedBy: currentUser?.name || 'Accounts User',
+        notes: input.notes?.trim() || undefined,
+      };
+      const nextPayments = [...(target.payments || []), payment];
+      const tempInv: Invoice = { ...target, payments: nextPayments };
+      const summary = computeInvoicePaymentsSummary(tempInv);
+      const nextStatus: InvoiceStatus = summary.isFullyPaid ? 'Paid' : summary.isPartial ? 'Partial' : target.status;
+      const updated: Invoice = { ...tempInv, status: nextStatus, updatedAt: new Date().toISOString() };
+
+      setState((prev) => {
+        const invoices = prev.invoices.map((inv) => (inv.id === invoiceId ? updated : inv));
+        const audit = pushAudit(
+          'update',
+          'invoice',
+          invoiceId,
+          `Recorded ${target.currency} ${payment.amount.toFixed(2)} receipt ${payment.receiptNumber} (${payment.method}) on ${target.invoiceNumber}`,
+          target.tenantId
+        );
+        return { ...prev, invoices, auditLogs: [audit, ...prev.auditLogs].slice(0, 600) };
+      });
+      enqueue('invoice', 'upsert', updated.id, updated.tenantId, updated);
+      showToast(`Receipt ${payment.receiptNumber} recorded — status: ${nextStatus}`, 'success');
+      return payment;
+    },
+    [currentUser?.name, enqueue, pushAudit, showToast, state.invoices]
+  );
+
+  const deleteInvoicePayment = useCallback(
+    (invoiceId: string, paymentId: string) => {
+      const target = state.invoices.find((inv) => inv.id === invoiceId);
+      if (!target) return;
+      const removed = (target.payments || []).find((p) => p.id === paymentId);
+      if (!removed) return;
+      const nextPayments = (target.payments || []).filter((p) => p.id !== paymentId);
+      const tempInv: Invoice = { ...target, payments: nextPayments };
+      const summary = computeInvoicePaymentsSummary(tempInv);
+      const nextStatus: InvoiceStatus = summary.isFullyPaid
+        ? 'Paid'
+        : summary.isPartial
+        ? 'Partial'
+        : target.status === 'Paid' || target.status === 'Partial'
+        ? 'Issued'
+        : target.status;
+      const updated: Invoice = { ...tempInv, status: nextStatus, updatedAt: new Date().toISOString() };
+
+      setState((prev) => {
+        const invoices = prev.invoices.map((inv) => (inv.id === invoiceId ? updated : inv));
+        const audit = pushAudit(
+          'delete',
+          'invoice',
+          invoiceId,
+          `Removed payment receipt ${removed.receiptNumber} from ${target.invoiceNumber}`,
+          target.tenantId
+        );
+        return { ...prev, invoices, auditLogs: [audit, ...prev.auditLogs].slice(0, 600) };
+      });
+      enqueue('invoice', 'upsert', updated.id, updated.tenantId, updated);
+      showToast(`Removed receipt ${removed.receiptNumber}`, 'info');
+    },
+    [enqueue, pushAudit, showToast, state.invoices]
   );
 
   const upsertWorkbook = useCallback(
@@ -785,6 +981,7 @@ export const LBFProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     permissions,
     setupInitialAdmin,
     login,
+    resetPasswordWithCode,
     logout,
     refreshAuthStatus,
     apiFetch,
@@ -810,8 +1007,13 @@ export const LBFProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     deleteClient,
     upsertMachine,
     deleteMachine,
+    upsertJobCard,
+    deleteJobCard,
+    convertJobToInvoice,
     upsertInvoice,
     deleteInvoice,
+    recordInvoicePayment,
+    deleteInvoicePayment,
     upsertWorkbook,
     upsertTenant,
     runSyncNow,

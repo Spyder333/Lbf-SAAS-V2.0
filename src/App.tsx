@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   Activity,
   Calculator,
+  ClipboardList,
   FileSpreadsheet,
   FileText,
   LayoutDashboard,
@@ -18,6 +19,7 @@ import { AdminDashboardView } from './components/AdminDashboardView';
 import { CalculatorsView } from './components/CalculatorsView';
 import { FleetView } from './components/FleetView';
 import { InvoicesView } from './components/InvoicesView';
+import { JobsView } from './components/JobsView';
 import { LoginGate } from './components/LoginGate';
 import { NavTab, OverviewView } from './components/OverviewView';
 import { PWAInstallButton } from './components/PWAInstallButton';
@@ -28,6 +30,7 @@ import { LBFProvider, useLBF } from './lib/store';
 
 const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: React.FC<{ className?: string }> }> = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+  { id: 'jobs', label: 'Job Cards', icon: ClipboardList },
   { id: 'invoices', label: 'Tax Invoices', icon: FileText },
   { id: 'fleet', label: 'Fleet & Clients', icon: Truck },
   { id: 'workbook', label: 'Excel Workbook', icon: FileSpreadsheet },
@@ -258,6 +261,9 @@ const WorkspaceShell: React.FC = () => {
         <main className="flex-1 p-4 md:p-8 max-w-[1440px] w-full mx-auto">
           {tab === 'overview' && (
             <OverviewView onNavigate={navigate} onStartNewInvoice={handleStartNewInvoice} />
+          )}
+          {tab === 'jobs' && canAccessTab(currentUser.role, 'jobs') && (
+            <JobsView onOpenInvoices={() => navigate('invoices')} />
           )}
           {tab === 'invoices' && canAccessTab(currentUser.role, 'invoices') && (
             <InvoicesView openNewSignal={newInvoiceSignal} />

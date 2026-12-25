@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Download, FileText, Plus, Printer, Search, Trash2, X } from 'lucide-react';
+import { Banknote, Download, FileText, Plus, Printer, Search, Trash2, X } from 'lucide-react';
 import { exportInvoiceToXlsx } from '../lib/excel';
 import {
+  computeInvoicePaymentsSummary,
   computeInvoiceTotals,
   createBlankLineItem,
   createId,
+  formatCurrencyAmount,
   formatDateShort,
   formatMoney,
   nextInvoiceNumber,
@@ -14,9 +16,11 @@ import {
   CurrencyCode,
   Invoice,
   InvoiceLineItem,
+  InvoicePayment,
   InvoiceStatus,
   LBF_CONTACT,
   LBF_SERVICES,
+  PaymentMethod,
   ServiceCategoryId,
 } from '../types/lbf';
 
@@ -24,15 +28,19 @@ interface InvoicesViewProps {
   openNewSignal: number;
 }
 
-const STATUS_FILTERS: Array<'All' | InvoiceStatus> = ['All', 'Draft', 'Issued', 'Paid', 'Overdue', 'Void'];
+const STATUS_FILTERS: Array<'All' | InvoiceStatus> = ['All', 'Draft', 'Issued', 'Partial', 'Paid', 'Overdue', 'Void'];
+const PAYMENT_METHODS: PaymentMethod[] = ['CBZ Nostro', 'Cash', 'RTGS', 'EcoCash', 'InnBucks', 'Bank Transfer'];
 
 export const InvoicesView: React.FC<InvoicesViewProps> = ({ openNewSignal }) => {
   const {
     state,
     activeTenantId,
     activeTenant,
+    permissions,
     upsertInvoice,
     deleteInvoice,
+    recordInvoicePayment,
+    deleteInvoicePayment,
     pendingInvoiceItems,
     consumePendingInvoiceItems,
     showToast,
@@ -41,8 +49,20 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ openNewSignal }) => 
   const [filter, setFilter] = useState<'All' | InvoiceStatus>('All');
   const [search, setSearch] = useState('');
   const [editing, setEditing] = useState<Invoice | null>(null);
-  const [previewInv, setPreviewInv] = useState<Invoice | null>(null);
+  const [previewInvId, setPreviewInvId] = useState<string | null>(null);
+  const [paymentModalInv, setPaymentModalInv] = useState<Invoice | null>(null);
+  const [receiptView, setReceiptView] = useState<{ invoice: Invoice; payment: InvoicePayment } | null>(null);
+  const [payDate, setPayDate] = useState(new Date().toISOString().slice(0, 10));
+  const [payAmount, setPayAmount] = useState('');
+  const [payMethod, setPayMethod] = useState<PaymentMethod>('CBZ Nostro');
+  const [payRef, setPayRef] = useState('');
+  const [payNotes, setPayNotes] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  const previewInv = useMemo(
+    () => (previewInvId ? state.invoices.find((i) => i.id === previewInvId) || null : null),
+    [previewInvId, state.invoices]
+  );
 
   const tenantClients = useMemo(
     () => state.clients.filter((c) => c.tenantId === activeTenantId),
@@ -127,9 +147,52 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ openNewSignal }) => 
       return;
     }
     upsertInvoice(editing);
-    setPreviewInv(editing);
+    setPreviewInvId(editing.id);
     setEditing(null);
     showToast(`Saved invoice ${editing.invoiceNumber}`, 'success');
+  };
+
+  const openPaymentModal = (inv: Invoice) => {
+    const summary = computeInvoicePaymentsSummary(inv);
+    setPaymentModalInv(inv);
+    setPayDate(new Date().toISOString().slice(0, 10));
+    setPayAmount(summary.balanceInCurrency > 0 ? summary.balanceInCurrency.toFixed(2) : '');
+    setPayMethod(inv.currency === 'ZiG' ? 'RTGS' : 'CBZ Nostro');
+    setPayRef('');
+    setPayNotes('');
+  };
+
+  const handleRecordPayment = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!paymentModalInv) return;
+    const amt = parseFloat(payAmount);
+    if (!Number.isFinite(amt) || amt <= 0) {
+      showToast('Enter a valid payment amount greater than 0.', 'error');
+      return;
+    }
+    const summary = computeInvoicePaymentsSummary(paymentModalInv);
+    if (amt > summary.balanceInCurrency + 0.01) {
+      showToast(
+        `Amount exceeds remaining balance (${formatCurrencyAmount(summary.balanceInCurrency, paymentModalInv.currency)}).`,
+        'error'
+      );
+      return;
+    }
+    const created = recordInvoicePayment(paymentModalInv.id, {
+      date: payDate,
+      amount: amt,
+      method: payMethod,
+      reference: payRef,
+      notes: payNotes,
+    });
+    if (created) {
+      const updatedInv: Invoice = {
+        ...paymentModalInv,
+        payments: [...(paymentModalInv.payments || []), created],
+      };
+      setPaymentModalInv(null);
+      setReceiptView({ invoice: updatedInv, payment: created });
+    }
   };
 
   const updateLineItem = (id: string, patch: Partial<InvoiceLineItem>) => {
@@ -153,7 +216,6 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ openNewSignal }) => 
 
   const quickStatusChange = (inv: Invoice, status: InvoiceStatus) => {
     upsertInvoice({ ...inv, status });
-    if (previewInv?.id === inv.id) setPreviewInv({ ...inv, status });
     showToast(`${inv.invoiceNumber} marked as ${status}`, 'success');
   };
 
@@ -235,9 +297,12 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ openNewSignal }) => 
                   const client = clientMap.get(inv.clientId);
                   const machine = inv.machineId ? machineMap.get(inv.machineId) : undefined;
                   const totals = computeInvoiceTotals(inv);
+                  const paySummary = computeInvoicePaymentsSummary(inv);
                   const statusTone =
                     inv.status === 'Paid'
                       ? 'text-emerald-700 dark:text-emerald-400'
+                      : inv.status === 'Partial'
+                      ? 'text-sky-700 dark:text-sky-400'
                       : inv.status === 'Overdue'
                       ? 'text-red-700 dark:text-red-400'
                       : inv.status === 'Issued'
@@ -273,7 +338,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ openNewSignal }) => 
                           onChange={(e) => quickStatusChange(inv, e.target.value as InvoiceStatus)}
                           className={`text-xs font-medium bg-transparent border border-slate-200 dark:border-slate-700 rounded-md px-2 py-1 cursor-pointer ${statusTone}`}
                         >
-                          {(['Draft', 'Issued', 'Paid', 'Overdue', 'Void'] as InvoiceStatus[]).map((s) => (
+                          {(['Draft', 'Issued', 'Partial', 'Paid', 'Overdue', 'Void'] as InvoiceStatus[]).map((s) => (
                             <option key={s} value={s} className="text-slate-900 bg-white">
                               {s}
                             </option>
@@ -284,15 +349,31 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ openNewSignal }) => 
                         <div className="font-mono text-sm font-semibold tabular-nums text-slate-900 dark:text-slate-100">
                           {formatMoney(totals.totalUsd, inv.currency, inv.zigRate)}
                         </div>
-                        <div className="text-xs text-slate-400 tabular-nums">
-                          incl. {inv.vatPercent}% VAT
-                        </div>
+                        {paySummary.paidInCurrency > 0 ? (
+                          <div className="text-xs text-slate-500 tabular-nums font-mono">
+                            Paid {formatCurrencyAmount(paySummary.paidInCurrency, inv.currency)}
+                            {paySummary.balanceInCurrency > 0.01 && ` · Due ${formatCurrencyAmount(paySummary.balanceInCurrency, inv.currency)}`}
+                          </div>
+                        ) : (
+                          <div className="text-xs text-slate-400 tabular-nums">
+                            incl. {inv.vatPercent}% VAT
+                          </div>
+                        )}
                       </td>
                       <td className="py-3.5 px-5 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1.5">
+                          {permissions.canRecordPayments && inv.status !== 'Void' && paySummary.balanceInCurrency > 0.01 && (
+                            <button
+                              type="button"
+                              onClick={() => openPaymentModal(inv)}
+                              className="px-2.5 py-1.5 text-xs font-medium rounded-md border border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 cursor-pointer inline-flex items-center gap-1"
+                            >
+                              <Banknote className="w-3.5 h-3.5" /> Pay
+                            </button>
+                          )}
                           <button
                             type="button"
-                            onClick={() => setPreviewInv(inv)}
+                            onClick={() => setPreviewInvId(inv.id)}
                             className="px-2.5 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                           >
                             View / PDF
@@ -441,12 +522,18 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ openNewSignal }) => 
                   <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Currency</label>
                   <select
                     value={editing.currency}
+                    disabled={(editing.payments || []).length > 0}
                     onChange={(e) => setEditing({ ...editing, currency: e.target.value as CurrencyCode })}
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 disabled:opacity-60"
                   >
                     <option value="USD">USD ($)</option>
                     <option value="ZiG">ZiG (Zimbabwe Gold)</option>
                   </select>
+                  {(editing.payments || []).length > 0 && (
+                    <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-400">
+                      Locked: payments recorded. Use separate USD or ZiG invoices.
+                    </p>
+                  )}
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">PO Number</label>
@@ -684,7 +771,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ openNewSignal }) => 
                 </button>
                 <button
                   type="button"
-                  onClick={() => setPreviewInv(null)}
+                  onClick={() => setPreviewInvId(null)}
                   className="p-1.5 rounded-md text-slate-500 hover:bg-slate-200 cursor-pointer"
                 >
                   <X className="w-4 h-4" />
@@ -808,13 +895,282 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ openNewSignal }) => 
                           <span>Total Payable</span>
                           <span className="font-mono">{formatMoney(totals.totalUsd, previewInv.currency, previewInv.zigRate)}</span>
                         </div>
+                        {(() => {
+                          const ps = computeInvoicePaymentsSummary(previewInv);
+                          if (ps.paymentCount === 0) return null;
+                          return (
+                            <>
+                              <div className="flex justify-between text-emerald-700">
+                                <span>Less Payments Received</span>
+                                <span className="font-mono">-{formatCurrencyAmount(ps.paidInCurrency, previewInv.currency)}</span>
+                              </div>
+                              <div className="flex justify-between font-bold text-slate-900 pt-1 border-t border-slate-300">
+                                <span>Balance Due ({previewInv.currency})</span>
+                                <span className="font-mono">{formatCurrencyAmount(ps.balanceInCurrency, previewInv.currency)}</span>
+                              </div>
+                            </>
+                          );
+                        })()}
                       </div>
+                    </div>
+
+                    {/* Recorded Payments & Receipts History */}
+                    <div className="pt-4 border-t border-slate-200 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <h3 className="text-xs font-semibold text-slate-700">Payment Receipts ({previewInv.currency} only)</h3>
+                        {permissions.canRecordPayments && previewInv.status !== 'Void' && computeInvoicePaymentsSummary(previewInv).balanceInCurrency > 0.01 && (
+                          <button
+                            type="button"
+                            onClick={() => openPaymentModal(previewInv)}
+                            className="no-print text-xs font-medium text-[#B45309] hover:text-[#92400E] cursor-pointer"
+                          >
+                            + Record Payment
+                          </button>
+                        )}
+                      </div>
+                      {(previewInv.payments || []).length === 0 ? (
+                        <p className="text-[11px] text-slate-400">No payments recorded yet on this invoice.</p>
+                      ) : (
+                        <div className="divide-y divide-slate-200 text-xs border border-slate-200 rounded-lg overflow-hidden">
+                          {(previewInv.payments || []).map((p) => (
+                            <div key={p.id} className="px-3 py-2 flex items-center justify-between gap-3">
+                              <div className="min-w-0">
+                                <span className="font-mono font-semibold text-slate-900">{p.receiptNumber}</span>
+                                <span className="text-slate-500"> · {formatDateShort(p.date)} · {p.method}</span>
+                                {p.reference && <span className="font-mono text-slate-500"> · Ref {p.reference}</span>}
+                              </div>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <span className="font-mono font-semibold tabular-nums text-emerald-700">
+                                  {formatCurrencyAmount(p.amount, previewInv.currency)}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => setReceiptView({ invoice: previewInv, payment: p })}
+                                  className="no-print px-2 py-0.5 rounded border border-slate-300 text-[11px] font-medium hover:bg-slate-100 cursor-pointer"
+                                >
+                                  Receipt
+                                </button>
+                                {permissions.canDeleteRecords && (
+                                  <button
+                                    type="button"
+                                    onClick={() => deleteInvoicePayment(previewInv.id, p.id)}
+                                    title="Remove payment"
+                                    className="no-print text-slate-400 hover:text-red-600 cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
 
                     <div className="pt-6 border-t border-slate-200 text-[11px] text-slate-500 flex justify-between gap-6">
                       <p className="max-w-md">{previewInv.notes}</p>
                       <div className="text-right whitespace-nowrap">
                         <p className="font-medium text-slate-700">Authorised Signature</p>
+                        <div className="w-40 border-b border-slate-400 mt-6 ml-auto" />
+                      </div>
+                    </div>
+                  </>
+                );
+              })()}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Record Payment Modal */}
+      {paymentModalInv && (
+        <div className="no-print fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleRecordPayment}
+            className="w-full max-w-md bg-white dark:bg-[#121820] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden"
+          >
+            <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+              <div>
+                <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+                  Record Payment ({paymentModalInv.currency})
+                </h2>
+                <p className="text-xs text-slate-500 font-mono">{paymentModalInv.invoiceNumber}</p>
+              </div>
+              <button type="button" onClick={() => setPaymentModalInv(null)} className="p-1 text-slate-500 cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-6 space-y-4">
+              {(() => {
+                const s = computeInvoicePaymentsSummary(paymentModalInv);
+                return (
+                  <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs tabular-nums">
+                    <span className="text-slate-500">Remaining Balance Due</span>
+                    <span className="font-mono font-bold text-slate-900 dark:text-slate-100">
+                      {formatCurrencyAmount(s.balanceInCurrency, paymentModalInv.currency)}
+                    </span>
+                  </div>
+                );
+              })()}
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs text-slate-500 mb-1">Payment Date</label>
+                  <input
+                    type="date"
+                    required
+                    value={payDate}
+                    onChange={(e) => setPayDate(e.target.value)}
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-500 mb-1">Amount ({paymentModalInv.currency})</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    required
+                    value={payAmount}
+                    onChange={(e) => setPayAmount(e.target.value)}
+                    className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs text-slate-500 mb-1">Payment Method</label>
+                <select
+                  value={payMethod}
+                  onChange={(e) => setPayMethod(e.target.value as PaymentMethod)}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                >
+                  {PAYMENT_METHODS.map((m) => (
+                    <option key={m} value={m}>{m}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs text-slate-500 mb-1">Reference / POP #</label>
+                <input
+                  value={payRef}
+                  onChange={(e) => setPayRef(e.target.value)}
+                  placeholder="e.g. CBZ-DEP-88412"
+                  className="w-full px-3 py-2 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-slate-500 mb-1">Notes (optional)</label>
+                <input
+                  value={payNotes}
+                  onChange={(e) => setPayNotes(e.target.value)}
+                  placeholder="e.g. 50% deposit before rig mobilization"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                />
+              </div>
+              <p className="text-[11px] text-slate-500">
+                Payments must strictly match the invoice currency ({paymentModalInv.currency}). Issue separate USD and ZiG invoices for split settlements.
+              </p>
+            </div>
+            <div className="px-6 py-4 bg-slate-50 dark:bg-slate-900/50 border-t border-slate-200 dark:border-slate-800 flex justify-end gap-2">
+              <button type="button" onClick={() => setPaymentModalInv(null)} className="px-4 py-2 text-xs text-slate-600 cursor-pointer">
+                Cancel
+              </button>
+              <button type="submit" className="px-4 py-2 rounded-lg bg-[#B45309] hover:bg-[#92400E] text-white text-xs font-medium cursor-pointer">
+                Save & Generate Receipt
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Printable Payment Receipt Modal */}
+      {receiptView && (
+        <div className="fixed inset-0 z-[60] bg-black/60 flex items-start justify-center p-4 overflow-y-auto print:static print:bg-white print:p-0">
+          <div className="print-sheet w-full max-w-xl my-8 bg-white text-slate-900 rounded-xl border border-slate-200 overflow-hidden print:my-0 print:border-0">
+            <div className="no-print px-6 py-3 bg-slate-100 border-b border-slate-200 flex items-center justify-between">
+              <span className="text-xs font-medium text-slate-600">Print Preview · Official Payment Receipt</span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="px-3 py-1.5 rounded-md bg-slate-900 text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5" /> Print Receipt
+                </button>
+                <button type="button" onClick={() => setReceiptView(null)} className="p-1.5 rounded-md text-slate-500 hover:bg-slate-200 cursor-pointer">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+            <div className="p-8 space-y-5 text-xs">
+              {(() => {
+                const { invoice, payment } = receiptView;
+                const client = clientMap.get(invoice.clientId);
+                const summary = computeInvoicePaymentsSummary(invoice);
+                const priorPaid = Math.max(0, summary.paidInCurrency - payment.amount);
+                return (
+                  <>
+                    <div className="flex items-start justify-between border-b border-slate-200 pb-4">
+                      <div>
+                        <h1 className="font-display text-xl font-bold text-slate-900">{LBF_CONTACT.company}</h1>
+                        <p className="text-slate-600">{activeTenant.address}</p>
+                        <p className="text-slate-500">Tel: {activeTenant.phone}</p>
+                      </div>
+                      <div className="text-right">
+                        <p className="font-display text-base font-bold text-slate-900">PAYMENT RECEIPT</p>
+                        <p className="font-mono text-sm font-semibold text-[#B45309] mt-0.5">{payment.receiptNumber}</p>
+                        <p className="text-slate-500 mt-1">{formatDateShort(payment.date)}</p>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-4">
+                      <div>
+                        <p className="text-slate-500 mb-0.5">Received From</p>
+                        <p className="font-semibold text-sm text-slate-900">{client?.name || '—'}</p>
+                        <p className="text-slate-600">{client?.phone || ''}</p>
+                      </div>
+                      <div className="text-right">
+                        <p className="text-slate-500 mb-0.5">Against Tax Invoice</p>
+                        <p className="font-mono font-semibold text-sm text-slate-900">{invoice.invoiceNumber}</p>
+                        <p className="text-slate-600">Method: {payment.method}</p>
+                      </div>
+                    </div>
+
+                    <div className="p-4 rounded-lg bg-slate-50 border border-slate-200 flex items-center justify-between">
+                      <span className="font-medium text-slate-700">Amount Received ({invoice.currency})</span>
+                      <span className="font-mono text-xl font-bold tabular-nums text-emerald-700">
+                        {formatCurrencyAmount(payment.amount, invoice.currency)}
+                      </span>
+                    </div>
+
+                    <div className="space-y-1.5 tabular-nums">
+                      <div className="flex justify-between">
+                        <span className="text-slate-500">Invoice Total</span>
+                        <span className="font-mono">{formatCurrencyAmount(summary.totalInCurrency, invoice.currency)}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-slate-500">Previous Payments</span>
+                        <span className="font-mono">{formatCurrencyAmount(priorPaid, invoice.currency)}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-slate-500">This Receipt</span>
+                        <span className="font-mono">{formatCurrencyAmount(payment.amount, invoice.currency)}</span>
+                      </div>
+                      <div className="flex justify-between pt-2 border-t border-slate-900 font-bold text-sm">
+                        <span>Remaining Balance Due</span>
+                        <span className="font-mono">{formatCurrencyAmount(summary.balanceInCurrency, invoice.currency)}</span>
+                      </div>
+                    </div>
+
+                    <div className="pt-2 text-slate-600 space-y-1">
+                      <p>Reference: <span className="font-mono">{payment.reference || '—'}</span></p>
+                      {payment.notes && <p>Notes: {payment.notes}</p>}
+                      <p>Recorded By: {payment.recordedBy}</p>
+                    </div>
+
+                    <div className="pt-6 border-t border-slate-200 flex justify-between items-end text-[11px] text-slate-500">
+                      <p>Thank you for your payment.</p>
+                      <div className="text-right">
+                        <p className="font-medium text-slate-700">Received By (Signature)</p>
                         <div className="w-40 border-b border-slate-400 mt-6 ml-auto" />
                       </div>
                     </div>

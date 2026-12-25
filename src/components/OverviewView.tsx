@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { ArrowRight, Calculator, FileSpreadsheet, Mail, MapPin, Phone, Truck, Wrench } from 'lucide-react';
-import { computeInvoiceTotals, formatDateShort, formatUsd } from '../lib/format';
+import { computeInvoicePaymentsSummary, computeInvoiceTotals, formatDateShort, formatUsd } from '../lib/format';
 import { useLBF } from '../lib/store';
 import { LBF_CONTACT, LBF_SERVICES } from '../types/lbf';
 
@@ -8,7 +8,7 @@ const HERO_IMG = '/src/assets/images/lbf_hero_lineboring_1798199599578.jpg';
 const HARDOX_IMG = '/src/assets/images/lbf_bucket_hardox_1798199602573.jpg';
 const RIG_IMG = '/src/assets/images/lbf_workshop_rig_1798199601871.jpg';
 
-export type NavTab = 'overview' | 'invoices' | 'fleet' | 'workbook' | 'calculators' | 'admin' | 'sync';
+export type NavTab = 'overview' | 'jobs' | 'invoices' | 'fleet' | 'workbook' | 'calculators' | 'admin' | 'sync';
 
 interface OverviewViewProps {
   onNavigate: (tab: NavTab) => void;
@@ -67,8 +67,10 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onNavigate, onStartN
       if (inv.status === 'Void') continue;
       const t = computeInvoiceTotals(inv).totalUsd;
       billedUsd += t;
-      if (inv.status === 'Issued' || inv.status === 'Overdue') {
-        outstandingUsd += t;
+      if (inv.status === 'Issued' || inv.status === 'Overdue' || inv.status === 'Partial') {
+        const pay = computeInvoicePaymentsSummary(inv);
+        const balUsd = inv.currency === 'ZiG' ? pay.balanceInCurrency / (inv.zigRate || 26.8) : pay.balanceInCurrency;
+        outstandingUsd += balUsd;
       }
       if (inv.status === 'Overdue') overdueCount++;
     }
@@ -257,6 +259,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onNavigate, onStartN
                       const statusClass =
                         inv.status === 'Paid'
                           ? 'text-emerald-700 dark:text-emerald-400'
+                          : inv.status === 'Partial'
+                          ? 'text-sky-700 dark:text-sky-400'
                           : inv.status === 'Overdue'
                           ? 'text-red-700 dark:text-red-400'
                           : inv.status === 'Issued'

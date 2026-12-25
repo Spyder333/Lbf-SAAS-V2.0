@@ -1,4 +1,4 @@
-import { CurrencyCode, Invoice, InvoiceLineItem } from '../types/lbf';
+import { CurrencyCode, Invoice, InvoiceLineItem, JobCard } from '../types/lbf';
 
 export function computeInvoiceTotals(invoice: Invoice) {
   const subtotalUsd = invoice.lineItems.reduce(
@@ -19,17 +19,40 @@ export function computeInvoiceTotals(invoice: Invoice) {
   };
 }
 
+export function computeInvoicePaymentsSummary(invoice: Invoice) {
+  const totals = computeInvoiceTotals(invoice);
+  const mult = invoice.currency === 'ZiG' ? invoice.zigRate : 1;
+  const totalInCurrency = Number((totals.totalUsd * mult).toFixed(2));
+  const payments = invoice.payments || [];
+  const paidInCurrency = Number(
+    payments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0).toFixed(2)
+  );
+  const balanceInCurrency = Math.max(0, Number((totalInCurrency - paidInCurrency).toFixed(2)));
+  return {
+    totalInCurrency,
+    paidInCurrency,
+    balanceInCurrency,
+    paymentCount: payments.length,
+    isFullyPaid: balanceInCurrency <= 0.01 && totalInCurrency > 0,
+    isPartial: paidInCurrency > 0.01 && balanceInCurrency > 0.01,
+  };
+}
+
+export function formatCurrencyAmount(amount: number, currency: CurrencyCode = 'USD'): string {
+  const formatted = new Intl.NumberFormat('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(Number.isFinite(amount) ? amount : 0);
+  return currency === 'ZiG' ? `ZiG ${formatted}` : `$${formatted}`;
+}
+
 export function formatMoney(
   amountUsd: number,
   currency: CurrencyCode = 'USD',
   zigRate = 26.8
 ): string {
   const val = currency === 'ZiG' ? amountUsd * zigRate : amountUsd;
-  const formatted = new Intl.NumberFormat('en-US', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(Number.isFinite(val) ? val : 0);
-  return currency === 'ZiG' ? `ZiG ${formatted}` : `$${formatted}`;
+  return formatCurrencyAmount(val, currency);
 }
 
 export function formatUsd(amount: number): string {
@@ -75,6 +98,34 @@ export function nextInvoiceNumber(existing: Invoice[]): string {
     }
   }
   return `LBF-${year}-${String(maxNum + 1).padStart(4, '0')}`;
+}
+
+export function nextJobNumber(existing: JobCard[]): string {
+  const year = new Date().getFullYear();
+  let maxNum = 41;
+  for (const jb of existing) {
+    const match = /(\d+)$/.exec(jb.jobNumber);
+    if (match) {
+      const n = parseInt(match[1], 10);
+      if (n > maxNum) maxNum = n;
+    }
+  }
+  return `JB-${year}-${String(maxNum + 1).padStart(4, '0')}`;
+}
+
+export function nextReceiptNumber(invoices: Invoice[]): string {
+  const year = new Date().getFullYear();
+  let maxNum = 80;
+  for (const inv of invoices) {
+    for (const p of inv.payments || []) {
+      const match = /(\d+)$/.exec(p.receiptNumber);
+      if (match) {
+        const n = parseInt(match[1], 10);
+        if (n > maxNum) maxNum = n;
+      }
+    }
+  }
+  return `RCP-${year}-${String(maxNum + 1).padStart(4, '0')}`;
 }
 
 export function formatBytes(bytes: number): string {

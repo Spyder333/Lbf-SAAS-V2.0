@@ -11,7 +11,9 @@ import {
   YAxis,
 } from 'recharts';
 import {
+  Copy,
   Download,
+  KeyRound,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -103,6 +105,7 @@ export const AdminDashboardView: React.FC = () => {
   const [newUserTenant, setNewUserTenant] = useState(state.tenants[0]?.id || 'tenant-harare');
   const [newUserPassword, setNewUserPassword] = useState('');
   const [confirmReset, setConfirmReset] = useState(false);
+  const [issuedReset, setIssuedReset] = useState<{ userName: string; email: string; code: string; expiresAt: string } | null>(null);
 
   const loadOverview = async () => {
     try {
@@ -306,6 +309,24 @@ export const AdminDashboardView: React.FC = () => {
       showToast(`Removed user ${name}`, 'info');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Delete failed', 'error');
+    }
+  };
+
+  const handleGenerateResetCode = async (user: AuthUser) => {
+    try {
+      const res = await apiFetch(`/api/admin/users/${user.id}/reset-code`, { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Could not generate reset code');
+      setIssuedReset({
+        userName: user.name,
+        email: user.email,
+        code: data.code,
+        expiresAt: data.expiresAt,
+      });
+      await loadOverview();
+      showToast(`Reset code generated for ${user.name}`, 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Reset code generation failed', 'error');
     }
   };
 
@@ -714,27 +735,45 @@ export const AdminDashboardView: React.FC = () => {
                         <td className="py-3 px-4 font-mono tabular-nums text-slate-500 whitespace-nowrap">
                           {u.lastLoginAt ? formatDateTime(u.lastLoginAt) : 'Never'}
                         </td>
-                        <td className={`py-3 px-4 font-medium ${u.active ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'}`}>
-                          {u.active ? 'Active' : 'Disabled'}
+                        <td className="py-3 px-4 font-medium">
+                          <span className={u.active ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'}>
+                            {u.active ? 'Active' : 'Disabled'}
+                          </span>
+                          {u.resetCodeActive && u.resetCodeExpiresAt && (
+                            <div className="text-[11px] font-normal text-amber-700 dark:text-amber-400">
+                              Reset code active until {formatDateTime(u.resetCodeExpiresAt)}
+                            </div>
+                          )}
                         </td>
                         <td className="py-3 px-5 text-right whitespace-nowrap">
-                          {permissions.canManageUsers && !isSelf && (
+                          {permissions.canManageUsers && (
                             <div className="inline-flex items-center gap-2">
                               <button
                                 type="button"
-                                onClick={() => void handleUpdateUser(u.id, { active: !u.active })}
-                                className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 text-xs cursor-pointer"
+                                onClick={() => void handleGenerateResetCode(u)}
+                                className="px-2 py-1 rounded border border-amber-300 dark:border-amber-700 text-[#B45309] dark:text-amber-400 text-xs inline-flex items-center gap-1 hover:bg-amber-50 dark:hover:bg-amber-950/30 cursor-pointer"
                               >
-                                {u.active ? 'Disable' : 'Enable'}
+                                <KeyRound className="w-3 h-3" /> Reset Code
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => void handleDeleteUser(u.id, u.name)}
-                                aria-label={`Delete ${u.name}`}
-                                className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
+                              {!isSelf && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleUpdateUser(u.id, { active: !u.active })}
+                                    className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 text-xs cursor-pointer"
+                                  >
+                                    {u.active ? 'Disable' : 'Enable'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleDeleteUser(u.id, u.name)}
+                                    aria-label={`Delete ${u.name}`}
+                                    className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
+                                  >
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
+                                </>
+                              )}
                             </div>
                           )}
                         </td>
@@ -1004,6 +1043,53 @@ export const AdminDashboardView: React.FC = () => {
               </button>
             </div>
           </form>
+        </div>
+      )}
+      {/* One-Time Password Reset Code Modal */}
+      {issuedReset && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-white dark:bg-[#121820] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+              <h3 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+                One-Time Reset Code
+              </h3>
+              <button type="button" onClick={() => setIssuedReset(null)} className="p-1 text-slate-500 cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-6 space-y-4">
+              <p className="text-xs text-slate-600 dark:text-slate-400">
+                Share this single-use code with <strong className="text-slate-900 dark:text-slate-100">{issuedReset.userName}</strong> ({issuedReset.email}). They can click <span className="font-medium">&ldquo;Have a reset code?&rdquo;</span> on the Sign In screen.
+              </p>
+              <div className="p-4 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+                <span className="font-mono text-2xl font-bold tracking-[0.18em] text-[#B45309] dark:text-amber-400">
+                  {issuedReset.code}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(issuedReset.code);
+                    showToast('Reset code copied to clipboard', 'success');
+                  }}
+                  className="px-3 py-1.5 rounded-md border border-slate-300 dark:border-slate-700 text-xs font-medium inline-flex items-center gap-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  <Copy className="w-3.5 h-3.5" /> Copy
+                </button>
+              </div>
+              <p className="text-[11px] text-slate-500">
+                Expires {formatDateTime(issuedReset.expiresAt)}. Only a salted hash is stored on the server, so this code will not be shown again once closed.
+              </p>
+            </div>
+            <div className="px-6 py-3 bg-slate-50 dark:bg-slate-900/50 border-t border-slate-200 dark:border-slate-800 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setIssuedReset(null)}
+                className="px-4 py-2 rounded-lg bg-slate-900 dark:bg-[#B45309] text-white text-xs font-medium cursor-pointer"
+              >
+                Done
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>
